@@ -41,6 +41,7 @@ a camera move switches back to the real-time, denoised path for that frame.
 #include "shared/debug.h"
 #include "refresh/debug.h"
 #include "../fog.h"
+#include "hostdata.h"
 #include "refresh/refresh.h"
 #include "refresh/images.h"
 #include "../vkpt.h"
@@ -173,6 +174,8 @@ static void copy_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint3
 		copy[i].material_indices = memcpy(Z_Malloc(msize ? msize : 1), m->material_indices, msize);
 	}
 	free_world_copy(context);
+	q2pt_hostdata_set(Q2PT_HOST_DATA_LIGHTS, NULL, 0, 0);
+	q2pt_hostdata_set(Q2PT_HOST_DATA_FOG, NULL, 0, 0);
 	context->world = copy;
 	context->num_world_meshes = count;
 }
@@ -359,19 +362,27 @@ static q2pt_result_t render_frame(q2pt_context_t* context)
 	refdef.time = context->time;
 	refdef.rdflags = context->world_loaded ? 0 : RDF_NOWORLDMODEL;
 	refdef.lightstyles = lightstyles;
+	/* the host's own light or fog data switches the built-in ones off */
+	bool host_lights = q2pt_hostdata_is_set(Q2PT_HOST_DATA_LIGHTS);
+	bool host_fog = q2pt_hostdata_is_set(Q2PT_HOST_DATA_FOG);
 	refdef.dlights = context->lights;
-	refdef.num_dlights = (int)context->num_lights;
-	if (context->fog_set) {
+	refdef.num_dlights = host_lights ? 0 : (int)context->num_lights;
+	if (context->fog_set || host_fog) {
 		memset(fog_volumes, 0, sizeof(fog_volumes));
-		memcpy(fog_volumes, context->fog, context->num_fog * sizeof(*context->fog));
+		if (!host_fog)
+			memcpy(fog_volumes, context->fog, context->num_fog * sizeof(*context->fog));
 	}
 	context->time += 1.f / 60.f;
 
 	bool ok;
+	VkResult upload = VK_SUCCESS;
 	ENGINE_CALL(ok,
 		R_BeginFrame();
+		upload = q2pt_hostdata_upload();
 		R_RenderFrame(&refdef);
 		R_EndFrame());
+	if (upload != VK_SUCCESS)
+		return Q2PT_ERROR_VULKAN;
 	return ok ? Q2PT_OK : Q2PT_ERROR_VULKAN;
 }
 
@@ -458,6 +469,27 @@ q2pt_result_t q2pt_set_fog(q2pt_context_t* context, const q2pt_fog_volume_t* vol
 	context->fog_set = true;
 	num_accumulated_frames = 0;
 	return Q2PT_OK;
+}
+
+static q2pt_result_t set_host_data(q2pt_context_t* context, int slot, const void* data,
+	size_t size, uint32_t count)
+{
+	if (!valid_context(context) || (size && !data) || size > Q2PT_MAX_HOST_DATA_SIZE)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+	if (!q2pt_hostdata_set(slot, data, size, count))
+		return Q2PT_ERROR_OUT_OF_MEMORY;
+	num_accumulated_frames = 0;
+	return Q2PT_OK;
+}
+
+q2pt_result_t q2pt_set_light_data(q2pt_context_t* context, const void* data, size_t size, uint32_t count)
+{
+	return set_host_data(context, Q2PT_HOST_DATA_LIGHTS, data, size, count);
+}
+
+q2pt_result_t q2pt_set_fog_data(q2pt_context_t* context, const void* data, size_t size, uint32_t count)
+{
+	return set_host_data(context, Q2PT_HOST_DATA_FOG, data, size, count);
 }
 
 q2pt_result_t q2pt_render_to_memory(q2pt_context_t* context, uint8_t* rgba8, size_t size)

@@ -21,6 +21,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "vkpt.h"
 #include "vk_util.h"
 #include "shader/vertex_buffer.h"
+#ifdef Q2PT_LIBRARY
+#include "host/hostdata.h"
+#endif
 #include "../../client/client.h"
 
 #include <assert.h>
@@ -219,11 +222,19 @@ vkpt_pt_init()
 	ATTACH_LABEL_VARIABLE(rt_descriptor_set_layout, DESCRIPTOR_SET_LAYOUT);
 
 
+#ifdef Q2PT_LIBRARY
+	/* set 4: the host's own light and fog data */
+	_VK(q2pt_hostdata_init());
+#endif
+
 	VkDescriptorSetLayout desc_set_layouts[] = {
 		rt_descriptor_set_layout,
 		qvk.desc_set_layout_ubo,
 		qvk.desc_set_layout_textures,
-		qvk.desc_set_layout_vertex_buffer
+		qvk.desc_set_layout_vertex_buffer,
+#ifdef Q2PT_LIBRARY
+		q2pt_hostdata_layout(),
+#endif
 	};
 
 	/* create pipeline */
@@ -978,6 +989,10 @@ static void setup_rt_pipeline(VkCommandBuffer cmd_buf, VkPipelineBindPoint bind_
 
 	vkCmdBindDescriptorSets(cmd_buf, bind_point,
 		rt_pipeline_layout, 3, 1, &qvk.desc_set_vertex_buffer, 0, 0);
+
+#ifdef Q2PT_LIBRARY
+	q2pt_hostdata_bind(cmd_buf, bind_point, rt_pipeline_layout);
+#endif
 }
 
 static void
@@ -1206,6 +1221,9 @@ vkpt_pt_destroy()
 	vkDestroyDescriptorSetLayout(qvk.device, rt_descriptor_set_layout, NULL);
 	vkDestroyPipelineLayout(qvk.device, rt_pipeline_layout, NULL);
 	vkDestroyDescriptorPool(qvk.device, rt_descriptor_pool, NULL);
+#ifdef Q2PT_LIBRARY
+	q2pt_hostdata_destroy();
+#endif
 
 	return VK_SUCCESS;
 }

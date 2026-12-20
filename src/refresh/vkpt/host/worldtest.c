@@ -287,6 +287,28 @@ int main(int argc, char** argv)
 		r = q2pt_render_to_memory(context, image, WIDTH * HEIGHT * 4);
 		if (r != Q2PT_OK) { printf("q2pt_render_to_memory -> %d with lights and fog\n", r); return 1; }
 	}
+	/* the host's own light and fog data: q2pt passes it through; with no shader of the host's
+	   reading it, setting light data turns the built-in lights off, clearing turns them on */
+	{
+		const float host_lights[2][8] = { { 1, 2, 3, 4, 5, 6, 7, 8 }, { 9, 10, 11, 12, 13, 14, 15, 16 } };
+		r = q2pt_set_light_data(context, host_lights, sizeof(host_lights), 2);
+		printf("set host light data -> %d\n", r);
+		lights_ok &= r == Q2PT_OK;
+		r = q2pt_set_fog_data(context, host_lights, sizeof(host_lights[0]), 1);
+		printf("set host fog data -> %d\n", r);
+		lights_ok &= r == Q2PT_OK;
+		for (int i = 0; i < 4; i++)
+			lights_ok &= q2pt_render_to_memory(context, image, WIDTH * HEIGHT * 4) == Q2PT_OK;
+		r = q2pt_set_light_data(context, NULL, 0, 0);
+		lights_ok &= r == Q2PT_OK;
+		r = q2pt_set_fog_data(context, NULL, 0, 0);
+		lights_ok &= r == Q2PT_OK;
+		r = q2pt_set_light_data(context, NULL, 16, 1);
+		printf("light data with no bytes -> %d (expected %d)\n", r, Q2PT_ERROR_INVALID_ARGUMENT);
+		lights_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+		for (int i = 0; i < frames; i++)
+			lights_ok &= q2pt_render_to_memory(context, image, WIDTH * HEIGHT * 4) == Q2PT_OK;
+	}
 	snprintf(path, sizeof(path), "%s_lights.ppm", argv[2]);
 	write_ppm(path, image);
 	printf("with lights and fog: mean level %.1f\n", mean_level(image));

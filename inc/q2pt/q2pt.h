@@ -22,7 +22,8 @@ q2pt: Q2RTX's path tracer as a library.
 STATUS: PARTLY IMPLEMENTED, in the q2pt_lib target (library mode, no window; the game keeps
 using the q2pt target). Implemented: q2pt_create, q2pt_destroy, q2pt_resize,
 q2pt_set_materials, q2pt_set_material_attribute, q2pt_set_world, q2pt_set_camera,
-q2pt_set_lights, q2pt_set_fog, q2pt_reset_accumulation and q2pt_render_to_memory. The rest is still a proposal. One context at a time.
+q2pt_set_lights, q2pt_set_fog, q2pt_set_light_data, q2pt_set_fog_data,
+q2pt_reset_accumulation and q2pt_render_to_memory. The rest is still a proposal. One context at a time.
 
 Design rules:
 - Plain C, no Quake types or globals in the interface. A host supplies geometry, materials,
@@ -229,7 +230,14 @@ q2pt_result_t q2pt_set_fog(q2pt_context_t* context, const q2pt_fog_volume_t* vol
    The bytes are copied unchanged into a storage buffer that the host's light and fog shaders
    read. q2pt only owns the buffer; it does not interpret the contents. Setting data here
    switches the built-in light or fog sampling off for as long as the data is set; passing
-   size 0 switches it back on. */
+   size 0 switches it back on.
+
+   Shaders see descriptor set 4 of the path tracer's pipelines: binding 0 the light data,
+   binding 1 the fog data, each after a 16-byte header { uint count, size, reserved[2] }.
+   src/refresh/vkpt/shader/q2pt_host_data.h declares them for GLSL. Up to
+   Q2PT_MAX_HOST_DATA_SIZE bytes each; uploaded with the next frame. */
+
+#define Q2PT_MAX_HOST_DATA_SIZE (64u * 1024u * 1024u)
 
 q2pt_result_t q2pt_set_light_data(q2pt_context_t* context, const void* data, size_t size, uint32_t count);
 q2pt_result_t q2pt_set_fog_data(q2pt_context_t* context, const void* data, size_t size, uint32_t count);

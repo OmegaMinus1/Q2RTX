@@ -551,7 +551,9 @@ IF (TARGET client)
         ADD_LIBRARY(q2pt_lib STATIC ${SRC_VKPT} ${HEADERS_VKPT}
             refresh/vkpt/host/q2pt.c
             refresh/vkpt/host/world.c
-            refresh/vkpt/host/q2pt_world.h)
+            refresh/vkpt/host/q2pt_world.h
+            refresh/vkpt/host/hostdata.c
+            refresh/vkpt/host/hostdata.h)
         TARGET_COMPILE_DEFINITIONS(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS> Q2PT_LIBRARY=1)
         TARGET_INCLUDE_DIRECTORIES(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
         TARGET_COMPILE_OPTIONS(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,COMPILE_OPTIONS>)
