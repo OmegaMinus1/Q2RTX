@@ -30,6 +30,8 @@ q2pt runs the game's photo mode (client and server "paused"), which accumulates 
 a camera move switches back to the real-time, denoised path for that frame.
 */
 
+#include <math.h>
+
 #include "shared/shared.h"
 #include "common/common.h"
 #include "client/video.h"
@@ -38,6 +40,7 @@ a camera move switches back to the real-time, denoised path for that frame.
 #include "shared/list.h"
 #include "shared/debug.h"
 #include "refresh/debug.h"
+#include "../fog.h"
 #include "refresh/refresh.h"
 #include "refresh/images.h"
 #include "../vkpt.h"
@@ -59,10 +62,19 @@ struct q2pt_context_s {
 	bool has_camera;
 	bool camera_moved;
 	float time;
+
+	dlight_t lights[MAX_DLIGHTS];
+	uint32_t num_lights;
+	fog_volume_t fog[MAX_FOG_VOLUMES];
+	uint32_t num_fog;
+	bool fog_set;                 /* false: the world's own fog (none for a q2pt world) */
 };
 
 /* main.c: frames accumulated in photo mode */
 extern int num_accumulated_frames;
+
+/* fog.c: the fog volumes the frame uploads */
+extern fog_volume_t fog_volumes[MAX_FOG_VOLUMES];
 
 static refdef_t refdef;
 static lightstyle_t lightstyles[MAX_LIGHTSTYLES];
@@ -347,6 +359,12 @@ static q2pt_result_t render_frame(q2pt_context_t* context)
 	refdef.time = context->time;
 	refdef.rdflags = context->world_loaded ? 0 : RDF_NOWORLDMODEL;
 	refdef.lightstyles = lightstyles;
+	refdef.dlights = context->lights;
+	refdef.num_dlights = (int)context->num_lights;
+	if (context->fog_set) {
+		memset(fog_volumes, 0, sizeof(fog_volumes));
+		memcpy(fog_volumes, context->fog, context->num_fog * sizeof(*context->fog));
+	}
 	context->time += 1.f / 60.f;
 
 	bool ok;
@@ -355,6 +373,91 @@ static q2pt_result_t render_frame(q2pt_context_t* context)
 		R_RenderFrame(&refdef);
 		R_EndFrame());
 	return ok ? Q2PT_OK : Q2PT_ERROR_VULKAN;
+}
+
+static bool finite3(const float v[3])
+{
+	return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]);
+}
+
+q2pt_result_t q2pt_set_lights(q2pt_context_t* context, const q2pt_light_t* lights, uint32_t count)
+{
+	if (!valid_context(context) || (count && !lights) || count > MAX_DLIGHTS)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	dlight_t converted[MAX_DLIGHTS];
+	memset(converted, 0, sizeof(converted));
+	for (uint32_t i = 0; i < count; i++) {
+		const q2pt_light_t* src = &lights[i];
+		dlight_t* dst = &converted[i];
+		if (!finite3(src->origin) || !finite3(src->color) || !(src->radius > 0.f))
+			return Q2PT_ERROR_INVALID_ARGUMENT;
+
+		VectorCopy(src->origin, dst->origin);
+		VectorCopy(src->color, dst->color);
+		dst->intensity = 25.f;   /* the renderer scales colour by intensity / 25 */
+		dst->radius = src->radius;
+
+		switch (src->kind) {
+		case Q2PT_LIGHT_SPHERE:
+			dst->light_type = DLIGHT_SPHERE;
+			break;
+		case Q2PT_LIGHT_SPOT: {
+			vec3_t dir;
+			VectorCopy(src->spot_direction, dir);
+			if (!finite3(dir) || VectorNormalize(dir) == 0.f
+				|| !(src->spot_cos_total_width >= -1.f && src->spot_cos_total_width <= 1.f)
+				|| !(src->spot_cos_falloff_start >= src->spot_cos_total_width
+					&& src->spot_cos_falloff_start <= 1.f))
+				return Q2PT_ERROR_INVALID_ARGUMENT;
+			dst->light_type = DLIGHT_SPOT;
+			dst->spot.emission_profile = DLIGHT_SPOT_EMISSION_PROFILE_FALLOFF;
+			VectorCopy(dir, dst->spot.direction);
+			dst->spot.cos_total_width = src->spot_cos_total_width;
+			dst->spot.cos_falloff_start = src->spot_cos_falloff_start;
+			break;
+		}
+		default:
+			return Q2PT_ERROR_INVALID_ARGUMENT;
+		}
+	}
+
+	memcpy(context->lights, converted, sizeof(converted));
+	context->num_lights = count;
+	num_accumulated_frames = 0;
+	return Q2PT_OK;
+}
+
+q2pt_result_t q2pt_set_fog(q2pt_context_t* context, const q2pt_fog_volume_t* volumes, uint32_t count)
+{
+	if (!valid_context(context) || (count && !volumes) || count > MAX_FOG_VOLUMES)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	fog_volume_t converted[MAX_FOG_VOLUMES];
+	memset(converted, 0, sizeof(converted));
+	for (uint32_t i = 0; i < count; i++) {
+		const q2pt_fog_volume_t* src = &volumes[i];
+		fog_volume_t* dst = &converted[i];
+		if (!finite3(src->mins) || !finite3(src->maxs) || !finite3(src->color)
+			|| !(src->half_extinction_distance > 0.f) || src->softface < 0 || src->softface > 6)
+			return Q2PT_ERROR_INVALID_ARGUMENT;
+		for (int axis = 0; axis < 3; axis++)
+			if (!(src->mins[axis] < src->maxs[axis]))
+				return Q2PT_ERROR_INVALID_ARGUMENT;
+
+		/* fog.c: softface 1, 3, 5 fade out towards point_a, 2, 4, 6 towards point_b */
+		VectorCopy(src->mins, dst->point_a);
+		VectorCopy(src->maxs, dst->point_b);
+		VectorCopy(src->color, dst->color);
+		dst->half_extinction_distance = src->half_extinction_distance;
+		dst->softface = src->softface;
+	}
+
+	memcpy(context->fog, converted, sizeof(converted));
+	context->num_fog = count;
+	context->fog_set = true;
+	num_accumulated_frames = 0;
+	return Q2PT_OK;
 }
 
 q2pt_result_t q2pt_render_to_memory(q2pt_context_t* context, uint8_t* rgba8, size_t size)

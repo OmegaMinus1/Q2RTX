@@ -23,7 +23,8 @@ Renders a test room through the q2pt API, with no window and no BSP file: metal 
 a pillar, a block and a light panel in the ceiling (the textures of the TrenchBroom test map).
 Writes <prefix>_realtime.ppm (the first frame, real-time path with the denoiser) and
 <prefix>_accumulated.ppm (after accumulating with the camera still), then changes two
-materials as a material editor would and writes <prefix>_materials.ppm. Uses the GPU.
+materials as a material editor would and writes <prefix>_materials.ppm, then adds a sphere
+light, a spot light and ground fog and writes <prefix>_lights.ppm. Uses the GPU.
 Environment: Q2PT_SIZE=WxH (default 1280x720), Q2PT_SET="cvar=value ..." for engine settings.
 */
 
@@ -256,10 +257,44 @@ int main(int argc, char** argv)
 	write_ppm(path, image);
 	printf("after material changes: mean level %.1f\n", mean_level(image));
 
+	/* moving lights and fog */
+	int lights_ok = 1;
+	q2pt_light_t lights[2] = {
+		{ .kind = Q2PT_LIGHT_SPHERE, .origin = { -64, 128, 80 }, .radius = 8,
+		  .color = { 40, 8, 4 } },   /* warm, above the block */
+		{ .kind = Q2PT_LIGHT_SPOT, .origin = { 240, -240, 150 }, .radius = 4,
+		  .color = { 300, 500, 1600 }, .spot_direction = { -144, 208, -100 },
+		  .spot_cos_total_width = 0.94f, .spot_cos_falloff_start = 0.97f },  /* blue, at the pillar */
+	};
+	r = q2pt_set_lights(context, lights, 2);
+	printf("set 2 lights -> %d\n", r);
+	lights_ok &= r == Q2PT_OK;
+	q2pt_fog_volume_t fog = { .mins = { -256, -256, 0 }, .maxs = { 256, 256, 64 },
+		.color = { 0.6f, 0.6f, 0.65f }, .half_extinction_distance = 160, .softface = 6 };
+	r = q2pt_set_fog(context, &fog, 1);
+	printf("set ground fog -> %d\n", r);
+	lights_ok &= r == Q2PT_OK;
+	q2pt_light_t too_many[33] = { 0 };
+	r = q2pt_set_lights(context, too_many, 33);
+	printf("33 lights -> %d (expected %d)\n", r, Q2PT_ERROR_INVALID_ARGUMENT);
+	lights_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+	q2pt_fog_volume_t flat = fog;
+	flat.maxs[2] = 0;
+	r = q2pt_set_fog(context, &flat, 1);
+	printf("flat fog box -> %d (expected %d)\n", r, Q2PT_ERROR_INVALID_ARGUMENT);
+	lights_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+	for (int i = 0; i < frames; i++) {
+		r = q2pt_render_to_memory(context, image, WIDTH * HEIGHT * 4);
+		if (r != Q2PT_OK) { printf("q2pt_render_to_memory -> %d with lights and fog\n", r); return 1; }
+	}
+	snprintf(path, sizeof(path), "%s_lights.ppm", argv[2]);
+	write_ppm(path, image);
+	printf("with lights and fog: mean level %.1f\n", mean_level(image));
+
 	q2pt_destroy(context);
 	free(image);
 
-	int ok = errors == 0 && level > 2.0 && material_ok;
+	int ok = errors == 0 && level > 2.0 && material_ok && lights_ok;
 	printf("q2pt_worldtest: %s (%d errors logged)\n", ok ? "OK" : "FAIL", errors);
 	return ok ? 0 : 1;
 }

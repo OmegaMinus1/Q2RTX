@@ -22,7 +22,7 @@ q2pt: Q2RTX's path tracer as a library.
 STATUS: PARTLY IMPLEMENTED, in the q2pt_lib target (library mode, no window; the game keeps
 using the q2pt target). Implemented: q2pt_create, q2pt_destroy, q2pt_resize,
 q2pt_set_materials, q2pt_set_material_attribute, q2pt_set_world, q2pt_set_camera,
-q2pt_reset_accumulation and q2pt_render_to_memory. The rest is still a proposal. One context at a time.
+q2pt_set_lights, q2pt_set_fog, q2pt_reset_accumulation and q2pt_render_to_memory. The rest is still a proposal. One context at a time.
 
 Design rules:
 - Plain C, no Quake types or globals in the interface. A host supplies geometry, materials,
@@ -211,10 +211,18 @@ typedef struct
 	float mins[3], maxs[3];
 	float color[3];
 	float half_extinction_distance;
-	int softface;                     // 0 none, 1 -X, 2 +X, 3 -Y, 4 +Y, 5 -Z, 6 +Z
+	int softface;                     // 0 none; else the face the density fades to 0 at, see q2pt_set_fog
 } q2pt_fog_volume_t;
 
+/* Replaces the moving lights: at most 32, sampled every frame like the game's dynamic lights
+   (muzzle flashes, rockets). `color` is the radiance the renderer uses as is (the game's
+   colour * intensity / 25); `radius` is the size of the emitting sphere, > 0. Spots: direction
+   need not be normalised; cos_falloff_start >= cos_total_width. Count 0 removes them all. */
 q2pt_result_t q2pt_set_lights(q2pt_context_t* context, const q2pt_light_t* lights, uint32_t count);
+
+/* Replaces the fog volumes: at most 8 boxes with mins < maxs on every axis. `softface`
+   fades the density linearly to 0 at that face (1 at mins.x, 2 at maxs.x, 3 mins.y, 4 maxs.y,
+   5 mins.z, 6 maxs.z). Count 0 removes them all. */
 q2pt_result_t q2pt_set_fog(q2pt_context_t* context, const q2pt_fog_volume_t* volumes, uint32_t count);
 
 /* ---- Lights and fog: the host's own data ----
