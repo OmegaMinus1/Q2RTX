@@ -320,8 +320,23 @@ int main(int argc, char** argv)
 	double level = mean_level(image);
 	printf("frame %d (accumulated): mean level %.1f\n", frames, level);
 
-	/* the material editor's live changes */
 	int material_ok = 1;
+
+	/* renderer options */
+	{
+		uint32_t accumulated = q2pt_accumulated_frames(context);
+		printf("accumulated frames: %u\n", accumulated);
+		material_ok &= accumulated > 0;
+		r = q2pt_set_option(context, "max_accumulated_frames", 2000);
+		material_ok &= r == Q2PT_OK && q2pt_accumulated_frames(context) == 0;
+		r = q2pt_set_option(context, "no_such_option", 1);
+		material_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+		r = q2pt_set_option(context, "render_scale", 300);
+		printf("render_scale 300 -> %d (expected %d)\n", r, Q2PT_ERROR_INVALID_ARGUMENT);
+		material_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+	}
+
+	/* the material editor's live changes */
 	r = q2pt_set_material_attribute(context, "e1u1/floor3_1", "specular_factor", "3");
 	printf("set floor specular_factor 3 -> %d\n", r);
 	material_ok &= r == Q2PT_OK;

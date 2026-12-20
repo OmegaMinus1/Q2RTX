@@ -21,7 +21,7 @@ q2pt_viewer <baseq2 directory> [--port N] [--materials materials/x.mat ...]
 
 A window that path traces what an editor sends it over a localhost TCP connection (the q2pt
 link, inc/q2pt/q2pt_link.h): materials, world, instances, camera, lights, fog, the host's own
-light and fog data and live material changes. One editor at a time. It renders only once a
+light and fog data, live material changes and renderer options. One editor at a time. It renders only once a
 world and a camera have arrived; while nothing moves, the picture keeps accumulating.
 */
 
@@ -171,6 +171,17 @@ static int32_t handle_message(q2pt_context_t* context, uint32_t type, q2pt_link_
 			strings[i][len] = 0;
 		}
 		return q2pt_set_material_attribute(context, strings[0], strings[1], strings[2]);
+	}
+	case Q2PT_LINK_OPTION: {
+		uint32_t len;
+		const char* s = q2pt_link_take_string(r, &len);
+		float value = q2pt_link_take_f32(r);
+		char name[64];
+		if (!s || r->failed || len >= sizeof(name))
+			return Q2PT_ERROR_INVALID_ARGUMENT;
+		memcpy(name, s, len);
+		name[len] = 0;
+		return q2pt_set_option(context, name, value);
 	}
 	case Q2PT_LINK_RESET_ACCUMULATION:
 		q2pt_reset_accumulation(context);

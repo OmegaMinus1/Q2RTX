@@ -78,6 +78,7 @@ int main(void)
 	CHECK(q2pt_link_write_camera(&w, &c) && w.size == 12 + 15 * 4);
 	CHECK(q2pt_link_write_data(&w, Q2PT_LINK_LIGHT_DATA, "abcde", 5, 1) && w.size == 12 + 8 + 8);
 	CHECK(q2pt_link_write_reset(&w) && w.size == 12);
+	CHECK(q2pt_link_write_option(&w, "fsr", 1.f) && w.size == 12 + 4 + 4 + 4);
 	CHECK(q2pt_link_write_result(&w, Q2PT_LINK_WORLD, Q2PT_ERROR_INVALID_ARGUMENT) && w.size == 20);
 
 	/* not the link */

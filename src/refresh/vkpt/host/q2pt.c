@@ -564,6 +564,45 @@ q2pt_result_t q2pt_set_fog_data(q2pt_context_t* context, const void* data, size_
 	return set_host_data(context, Q2PT_HOST_DATA_FOG, data, size, count);
 }
 
+/* q2pt_set_option names and the engine settings behind them */
+static const struct { const char* name; const char* cvar; float min, max; } options[] = {
+	{ "render_scale", "viewsize", 25, 200 },
+	{ "fsr", "flt_fsr_enable", 0, 1 },
+	{ "dynamic_resolution", "drs_enable", 0, 1 },
+	{ "sky", "physical_sky", 0, 2 },
+	{ "sky_brightness", "physical_sky_brightness", -10, 10 },
+	{ "sun_elevation", "sun_elevation", -90, 90 },
+	{ "sun_azimuth", "sun_azimuth", -360, 360 },
+	{ "sun_angle", "sun_angle", 0, 20 },
+	{ "sun_brightness", "sun_brightness", 0, 100 },
+	{ "god_rays", "gr_enable", 0, 1 },
+	{ "max_accumulated_frames", "pt_accumulation_rendering_framenum", 1, 1000000 },
+};
+
+q2pt_result_t q2pt_set_option(q2pt_context_t* context, const char* name, float value)
+{
+	if (!valid_context(context) || !name || !isfinite(value))
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
+		if (strcmp(options[i].name, name))
+			continue;
+		if (value < options[i].min || value > options[i].max)
+			return Q2PT_ERROR_INVALID_ARGUMENT;
+		char text[32];
+		Q_snprintf(text, sizeof(text), "%g", value);
+		bool ok;
+		ENGINE_CALL(ok, Cvar_Set(options[i].cvar, text));
+		num_accumulated_frames = 0;
+		return ok ? Q2PT_OK : Q2PT_ERROR_VULKAN;
+	}
+	return Q2PT_ERROR_INVALID_ARGUMENT;
+}
+
+uint32_t q2pt_accumulated_frames(q2pt_context_t* context)
+{
+	return valid_context(context) && num_accumulated_frames > 0 ? (uint32_t)num_accumulated_frames : 0;
+}
+
 q2pt_result_t q2pt_get_vulkan(q2pt_context_t* context, q2pt_vulkan_t* out)
 {
 	if (!valid_context(context) || !out)

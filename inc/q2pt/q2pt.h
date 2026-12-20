@@ -254,6 +254,25 @@ q2pt_result_t q2pt_set_fog_data(q2pt_context_t* context, const void* data, size_
    something else changes the picture, e.g. a host light moved. */
 void q2pt_reset_accumulation(q2pt_context_t* context);
 
+/* Renderer settings, by name:
+     render_scale            percent of the render size traced, 25-200 (default 100)
+     fsr                     1: AMD FSR upscaling of a reduced render scale
+     dynamic_resolution      1: lower the render scale while the frame rate is low
+     sky                     0 none, 1 Earth, 2 Stroggos (physical sky; default 2)
+     sky_brightness          sky brightness in EV, -10 to 10
+     sun_elevation, sun_azimuth   degrees
+     sun_angle               the sun's angular size in degrees, 0-20
+     sun_brightness          0-100
+     god_rays                1: light shafts from the sun (at small sizes, such as 640x360,
+                             the engine draws bright blocks with it in closed rooms)
+     max_accumulated_frames  frames accumulated while the camera is still (default 500)
+   Restarts accumulation. Q2PT_ERROR_INVALID_ARGUMENT: unknown name or value out of range. */
+q2pt_result_t q2pt_set_option(q2pt_context_t* context, const char* name, float value);
+
+/* Frames accumulated in the current picture so far (0 after a change), e.g. for a "render
+   still" that waits for a sample count. */
+uint32_t q2pt_accumulated_frames(q2pt_context_t* context);
+
 /* q2pt's own Vulkan objects, for a host that renders with Vulkan too: q2pt_render's target
    image must be made on this device. The UUIDs identify the GPU and driver to OpenGL
    (GL_EXT_memory_object: GL_DEVICE_UUID_EXT, GL_DRIVER_UUID_EXT). */

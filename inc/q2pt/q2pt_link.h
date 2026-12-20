@@ -49,6 +49,7 @@ int32 q2pt_result_t }.
 	FOG_DATA            q2pt_set_light_data / q2pt_set_fog_data unchanged
 	MATERIAL_ATTRIBUTE  string name, string key, string value
 	RESET_ACCUMULATION  no payload
+	OPTION              string name, float value (q2pt_set_option)
 */
 
 #ifndef Q2PT_LINK_H
@@ -82,6 +83,7 @@ typedef enum
 	Q2PT_LINK_FOG_DATA = 8,
 	Q2PT_LINK_MATERIAL_ATTRIBUTE = 9,
 	Q2PT_LINK_RESET_ACCUMULATION = 10,
+	Q2PT_LINK_OPTION = 11,
 	Q2PT_LINK_RESULT = 100,
 } q2pt_link_type_t;
 
@@ -255,6 +257,14 @@ static inline bool q2pt_link_write_material_attribute(q2pt_link_writer_t* w, con
 static inline bool q2pt_link_write_reset(q2pt_link_writer_t* w)
 {
 	q2pt_link_begin(w, Q2PT_LINK_RESET_ACCUMULATION);
+	return q2pt_link_end(w);
+}
+
+static inline bool q2pt_link_write_option(q2pt_link_writer_t* w, const char* name, float value)
+{
+	q2pt_link_begin(w, Q2PT_LINK_OPTION);
+	q2pt_link_put_string(w, name);
+	q2pt_link_put_f32(w, value);
 	return q2pt_link_end(w);
 }
 
