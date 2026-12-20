@@ -595,6 +595,20 @@ IF (TARGET client)
         TARGET_INCLUDE_DIRECTORIES(q2pt_worldtest PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
         TARGET_LINK_LIBRARIES(q2pt_worldtest q2pt_lib)
         SET_TARGET_PROPERTIES(q2pt_worldtest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+        # Writes and reads back every q2pt link message (no GPU)
+        ADD_EXECUTABLE(q2pt_linkformattest refresh/vkpt/host/linkformattest.c)
+        TARGET_INCLUDE_DIRECTORIES(q2pt_linkformattest PRIVATE ${CMAKE_SOURCE_DIR}/inc)
+        SET_TARGET_PROPERTIES(q2pt_linkformattest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+        # A window that path traces what an editor sends over the q2pt link (uses the GPU):
+        # q2pt_viewer <baseq2 directory> [--port N] [--materials materials/x.mat ...]
+        IF (NOT WIN32)
+        ADD_EXECUTABLE(q2pt_viewer refresh/vkpt/host/viewer.c refresh/vkpt/host/hostfiles.c)
+        TARGET_INCLUDE_DIRECTORIES(q2pt_viewer PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
+        TARGET_LINK_LIBRARIES(q2pt_viewer q2pt_lib SDL2-static)
+        SET_TARGET_PROPERTIES(q2pt_viewer PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+        ENDIF()
         IF (WIN32)
         TARGET_LINK_LIBRARIES(client vulkan-1)
         ELSE ()

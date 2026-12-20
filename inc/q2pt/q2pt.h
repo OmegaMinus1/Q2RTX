@@ -124,7 +124,7 @@ q2pt_result_t q2pt_resize(q2pt_context_t* context, uint32_t width, uint32_t heig
 
 /* A material is a Quake II texture name, as a map uses it ("e1u1/floor1_1"). Q2RTX finds
    everything else through the host's load_file, as the game does: the .wal, a .tga or .png
-   replacement, the _n (normal) and _light (emissive) images, and materials/*.mat entries
+   replacement, the _n (normal) and _light (emissive) images, and the entries of materials/ .mat files
    that set its kind (glass, water, chrome...) and emission. Images handed over directly,
    without names, are a later addition. */
 typedef struct
