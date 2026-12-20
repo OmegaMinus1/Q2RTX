@@ -417,6 +417,77 @@ compute_dynlight_spot(uint light_idx, uint spot_style, vec3 light_center, vec3 p
 	return irradiance;
 }
 
+/* N&C RT Light. The direction in spot_direction is the way the light travels. */
+
+// Smooth cone between the umbra (outer) and penumbra (inner) half-angles
+float
+nac_spot_attenuation(vec3 spot_direction, vec3 light_to_surface, float umbra, float penumbra)
+{
+	float cos_outer = cos(umbra);
+	float cos_inner = cos(min(penumbra, umbra));
+	float t = clamp((dot(spot_direction, light_to_surface) - cos_outer) / max(cos_inner - cos_outer, 1e-4), 0, 1);
+	return t * t;
+}
+
+// Inverse square, finite at the emitter
+float
+nac_light_falloff(float dist)
+{
+	return 1.0 / (dist * dist + 1.0);
+}
+
+// Goes smoothly to 0 at max_distance
+float
+nac_light_windowing(float dist, float max_distance)
+{
+	float x = dist / max(max_distance, 1e-4);
+	return square(clamp(1 - square(square(x)), 0, 1));
+}
+
+float
+compute_dynlight_windowed_spot(uint light_idx, vec3 light_center, vec3 p, float max_solid_angle, out vec3 position_light, vec3 rng)
+{
+	vec3 spot_direction = global_ubo.dyn_light_data[light_idx].spot_direction;
+	vec4 shape = global_ubo.dyn_light_data[light_idx].shape;
+	float sphere_radius = global_ubo.dyn_light_data[light_idx].radius;
+
+	vec3 light_vector = light_center - p;
+	float light_distance = length(light_vector);
+	vec3 light_direction = light_vector / light_distance;
+	float rdist = 1.0 / light_distance;
+
+	float irradiance = 2 * (1 - sqrt(max(0, 1 - square(shape.x * rdist))));
+	irradiance = min(irradiance, max_solid_angle);
+	irradiance *= nac_spot_attenuation(spot_direction, -light_direction, shape.y, shape.z);
+	irradiance *= nac_light_falloff(light_distance);
+	irradiance *= nac_light_windowing(light_distance, shape.x);
+
+	mat3 onb = construct_ONB_frisvad(light_direction);
+	vec3 diskpt;
+	diskpt.xy = sample_disk(rng.yz);
+	diskpt.z = sqrt(max(0, 1 - diskpt.x * diskpt.x - diskpt.y * diskpt.y));
+	position_light = light_center + (onb[0] * diskpt.x + onb[2] * diskpt.y - light_direction * diskpt.z) * sphere_radius;
+
+	return irradiance;
+}
+
+float
+compute_dynlight_directional(uint light_idx, vec3 light_center, vec3 n, out vec3 position_light, vec3 rng)
+{
+	vec3 light_direction = global_ubo.dyn_light_data[light_idx].spot_direction;
+	float sphere_radius = global_ubo.dyn_light_data[light_idx].radius;
+
+	float nol = abs(dot(n, light_direction));
+
+	mat3 onb = construct_ONB_frisvad(light_direction);
+	vec3 diskpt;
+	diskpt.xy = sample_disk(rng.yz);
+	diskpt.z = sqrt(max(0, 1 - diskpt.x * diskpt.x - diskpt.y * diskpt.y));
+	position_light = light_center + (onb[0] * diskpt.x + onb[2] * diskpt.y - light_direction * diskpt.z) * sphere_radius;
+
+	return nol;
+}
+
 void
 sample_dynamic_lights(
 		vec3 p,
@@ -446,10 +517,15 @@ sample_dynamic_lights(
 	float irradiance;
 	if(light_type == DYNLIGHT_SPHERE) {
 		irradiance = compute_dynlight_sphere(light_idx, light_center, p, position_light, rng);
+		irradiance = min(irradiance, max_solid_angle);
+	} else if(light_type == DYNLIGHT_DIRECTIONAL) {
+		irradiance = compute_dynlight_directional(light_idx, light_center, n, position_light, rng);
+	} else if(light_style == DYNLIGHT_SPOT_EMISSION_PROFILE_WINDOWED) {
+		irradiance = compute_dynlight_windowed_spot(light_idx, light_center, p, max_solid_angle, position_light, rng);
 	} else {
 		irradiance = compute_dynlight_spot(light_idx, light_style, light_center, p, position_light, rng);
+		irradiance = min(irradiance, max_solid_angle);
 	}
-	irradiance = min(irradiance, max_solid_angle);
 	irradiance *= float(global_ubo.num_dyn_lights); // 1 / pdf
 
 	light_color *= irradiance;

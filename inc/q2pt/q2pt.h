@@ -200,6 +200,8 @@ typedef enum
 {
 	Q2PT_LIGHT_SPHERE = 0,
 	Q2PT_LIGHT_SPOT,
+	Q2PT_LIGHT_DIRECTIONAL,           // N&C RT Light: N.L along spot_direction, no falloff
+	Q2PT_LIGHT_WINDOWED_SPOT,         // N&C RT Light: umbra/penumbra cone, fades to 0 at max_distance
 } q2pt_light_kind_t;
 
 typedef struct
@@ -208,9 +210,12 @@ typedef struct
 	float origin[3];
 	float radius;
 	float color[3];                   // linear, premultiplied by intensity
-	float spot_direction[3];
-	float spot_cos_total_width;
-	float spot_cos_falloff_start;
+	float spot_direction[3];          // spots and directional: the way the light travels
+	float spot_cos_total_width;       // Q2PT_LIGHT_SPOT
+	float spot_cos_falloff_start;     // Q2PT_LIGHT_SPOT
+	float max_distance;               // Q2PT_LIGHT_WINDOWED_SPOT: > 0
+	float umbra_angle;                // Q2PT_LIGHT_WINDOWED_SPOT: outer half-angle, degrees, (0, 90]
+	float penumbra_angle;             // Q2PT_LIGHT_WINDOWED_SPOT: inner half-angle, degrees, [0, umbra]
 } q2pt_light_t;
 
 typedef struct
@@ -223,8 +228,12 @@ typedef struct
 
 /* Replaces the moving lights: at most 32, sampled every frame like the game's dynamic lights
    (muzzle flashes, rockets). `color` is the radiance the renderer uses as is (the game's
-   colour * intensity / 25); `radius` is the size of the emitting sphere, > 0. Spots: direction
-   need not be normalised; cos_falloff_start >= cos_total_width. Count 0 removes them all. */
+   colour * intensity / 25); `radius` is the size of the emitting sphere, > 0. Spots and
+   directional lights: direction need not be normalised. Spots: cos_falloff_start >=
+   cos_total_width. Windowed spots (N&C RT Light): constant solid angle inside max_distance,
+   times the cone, an inverse-square falloff and a window to 0 at max_distance. Directional
+   (N&C RT Light): colour times |N.L|, shadowed towards the emitter at `origin`. Count 0
+   removes them all. */
 q2pt_result_t q2pt_set_lights(q2pt_context_t* context, const q2pt_light_t* lights, uint32_t count);
 
 /* Replaces the fog volumes: at most 8 boxes with mins < maxs on every axis. `softface`

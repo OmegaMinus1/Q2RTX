@@ -91,13 +91,17 @@ typedef struct entity_s {
 typedef enum dlight_type_e
 {
     DLIGHT_SPHERE = 0,
-    DLIGHT_SPOT
+    DLIGHT_SPOT,
+    // N&C RT Light directional: lit by N.L along spot.direction, no distance falloff
+    DLIGHT_DIRECTIONAL
 } dlight_type;
 
 typedef enum dlight_spot_emission_profile_e
 {
     DLIGHT_SPOT_EMISSION_PROFILE_FALLOFF = 0,
-    DLIGHT_SPOT_EMISSION_PROFILE_AXIS_ANGLE_TEXTURE
+    DLIGHT_SPOT_EMISSION_PROFILE_AXIS_ANGLE_TEXTURE,
+    // N&C RT Light spot: umbra/penumbra cone, inverse square, windowed to 0 at max_distance
+    DLIGHT_SPOT_EMISSION_PROFILE_WINDOWED
 } dlight_spot_emission_profile;
 
 typedef struct dlight_s {
@@ -131,6 +135,14 @@ typedef struct dlight_s {
                 float   total_width;
                 // Emission profile texture, indexed by 'angle / total_width'
                 qhandle_t texture;
+            };
+            // Options for DLIGHT_SPOT_EMISSION_PROFILE_WINDOWED
+            struct {
+                // Outer (umbra) and inner (penumbra) half-angles of the cone, in radians
+                float   umbra_angle;
+                float   penumbra_angle;
+                // Distance at which the light has faded to 0
+                float   max_distance;
             };
         };
     } spot;

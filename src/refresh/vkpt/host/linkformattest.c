@@ -70,7 +70,7 @@ int main(void)
 	q2pt_material_t mats[2] = { { "e1u1/floor3_1", 0, 0 }, { "e1u1/baselt_2", 1, 800 } };
 	CHECK(q2pt_link_write_materials(&w, mats, 2) && w.size == 12 + 4 + 2 * (12 + 16));
 	q2pt_light_t l = { Q2PT_LIGHT_SPOT, { 1, 2, 3 }, 4, { 5, 6, 7 }, { 0, 0, -1 }, 0.9f, 0.95f };
-	CHECK(q2pt_link_write_lights(&w, &l, 1) && w.size == 12 + 4 + 13 * 4);
+	CHECK(q2pt_link_write_lights(&w, &l, 1) && w.size == 12 + 4 + 16 * 4);
 	q2pt_fog_volume_t f = { { 0, 0, 0 }, { 1, 1, 1 }, { 1, 1, 1 }, 100, 6 };
 	CHECK(q2pt_link_write_fog(&w, &f, 1) && w.size == 12 + 4 + 11 * 4);
 	q2pt_camera_t c;

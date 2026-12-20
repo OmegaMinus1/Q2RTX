@@ -1945,6 +1945,14 @@ static void add_dlight_spot(const dlight_t* light, DynLightData* dynlight_data)
 		dynlight_data->type |= DYNLIGHT_SPOT_EMISSION_PROFILE_AXIS_ANGLE_TEXTURE << 16;
 		dynlight_data->spot_data = floatToHalf(light->spot.total_width) | (light->spot.texture << 16);
 		break;
+	case DLIGHT_SPOT_EMISSION_PROFILE_WINDOWED:
+		dynlight_data->type |= DYNLIGHT_SPOT_EMISSION_PROFILE_WINDOWED << 16;
+		dynlight_data->spot_data = 0;
+		dynlight_data->shape[0] = light->spot.max_distance;
+		dynlight_data->shape[1] = light->spot.umbra_angle;
+		dynlight_data->shape[2] = light->spot.penumbra_angle;
+		dynlight_data->shape[3] = 0;
+		break;
 	}
 }
 
@@ -1968,6 +1976,10 @@ add_dlights(const dlight_t* lights, int num_lights, QVKUniformBuffer_t* ubo)
 		case DLIGHT_SPOT:
 			dynlight_data->type = DYNLIGHT_SPOT;
 			add_dlight_spot(light, dynlight_data);
+			break;
+		case DLIGHT_DIRECTIONAL:
+			dynlight_data->type = DYNLIGHT_DIRECTIONAL;
+			VectorCopy(light->spot.direction, dynlight_data->spot_direction);
 			break;
 		}
 

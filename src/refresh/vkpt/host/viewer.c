@@ -131,6 +131,9 @@ static int32_t handle_message(q2pt_context_t* context, uint32_t type, q2pt_link_
 			q2pt_link_take_floats(r, lights[i].spot_direction, 3);
 			lights[i].spot_cos_total_width = q2pt_link_take_f32(r);
 			lights[i].spot_cos_falloff_start = q2pt_link_take_f32(r);
+			lights[i].max_distance = q2pt_link_take_f32(r);
+			lights[i].umbra_angle = q2pt_link_take_f32(r);
+			lights[i].penumbra_angle = q2pt_link_take_f32(r);
 		}
 		return r->failed ? Q2PT_ERROR_INVALID_ARGUMENT : q2pt_set_lights(context, lights, count);
 	}

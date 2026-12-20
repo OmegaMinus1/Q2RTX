@@ -500,6 +500,31 @@ q2pt_result_t q2pt_set_lights(q2pt_context_t* context, const q2pt_light_t* light
 			dst->spot.cos_falloff_start = src->spot_cos_falloff_start;
 			break;
 		}
+		case Q2PT_LIGHT_DIRECTIONAL: {
+			vec3_t dir;
+			VectorCopy(src->spot_direction, dir);
+			if (!finite3(dir) || VectorNormalize(dir) == 0.f)
+				return Q2PT_ERROR_INVALID_ARGUMENT;
+			dst->light_type = DLIGHT_DIRECTIONAL;
+			VectorCopy(dir, dst->spot.direction);
+			break;
+		}
+		case Q2PT_LIGHT_WINDOWED_SPOT: {
+			vec3_t dir;
+			VectorCopy(src->spot_direction, dir);
+			if (!finite3(dir) || VectorNormalize(dir) == 0.f
+				|| !(src->max_distance > 0.f) || !isfinite(src->max_distance)
+				|| !(src->umbra_angle > 0.f && src->umbra_angle <= 90.f)
+				|| !(src->penumbra_angle >= 0.f && src->penumbra_angle <= src->umbra_angle))
+				return Q2PT_ERROR_INVALID_ARGUMENT;
+			dst->light_type = DLIGHT_SPOT;
+			dst->spot.emission_profile = DLIGHT_SPOT_EMISSION_PROFILE_WINDOWED;
+			VectorCopy(dir, dst->spot.direction);
+			dst->spot.max_distance = src->max_distance;
+			dst->spot.umbra_angle = DEG2RAD(src->umbra_angle);
+			dst->spot.penumbra_angle = DEG2RAD(src->penumbra_angle);
+			break;
+		}
 		default:
 			return Q2PT_ERROR_INVALID_ARGUMENT;
 		}

@@ -252,6 +252,9 @@ BEGIN_SHADER_STRUCT( DynLightData )
 	 * DYNLIGHT_SPOT_EMISSION_PROFILE_AXIS_ANGLE_TEXTURE -> contains a half with cosTotalWidth and the texture index
 	 */
 	uint spot_data;
+	/* DYNLIGHT_SPOT_EMISSION_PROFILE_WINDOWED: x max distance, y umbra (outer) and z penumbra
+	 * (inner) half-angles in radians; w unused. Not read by the other light types. */
+	vec4 shape;
 }
 END_SHADER_STRUCT( DynLightData )
 

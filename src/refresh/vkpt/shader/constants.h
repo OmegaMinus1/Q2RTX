@@ -164,6 +164,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // Dynamic light types
 #define DYNLIGHT_SPHERE         0
 #define DYNLIGHT_SPOT           1
+// N&C RT Light directional: N.L lit from a positioned emitter, no distance falloff
+#define DYNLIGHT_DIRECTIONAL    2
 
 //
 // Spotlight styles (emission profiles)
@@ -172,6 +174,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define DYNLIGHT_SPOT_EMISSION_PROFILE_FALLOFF              0
 // spotlight emission profile given by an 1D texture, indexed by the cosine of the angle from the axis
 #define DYNLIGHT_SPOT_EMISSION_PROFILE_AXIS_ANGLE_TEXTURE   1
+// N&C RT Light spot: umbra/penumbra cone, inverse-square falloff, windowed to 0 at a max distance
+#define DYNLIGHT_SPOT_EMISSION_PROFILE_WINDOWED             2
 
 // Projection modes
 #define PROJECTION_RECTILINEAR      0

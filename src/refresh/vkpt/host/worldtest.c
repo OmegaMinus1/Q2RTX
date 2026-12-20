@@ -377,16 +377,41 @@ int main(int argc, char** argv)
 	}
 
 	/* moving lights and fog */
-	q2pt_light_t lights[2] = {
+	q2pt_light_t lights[4] = {
 		{ .kind = Q2PT_LIGHT_SPHERE, .origin = { -64, 128, 80 }, .radius = 8,
 		  .color = { 40, 8, 4 } },   /* warm, above the block */
 		{ .kind = Q2PT_LIGHT_SPOT, .origin = { 240, -240, 150 }, .radius = 4,
 		  .color = { 300, 500, 1600 }, .spot_direction = { -144, 208, -100 },
 		  .spot_cos_total_width = 0.94f, .spot_cos_falloff_start = 0.97f },  /* blue, at the pillar */
+		/* N&C RT Light: a green windowed spot straight down and a dim red directional */
+		{ .kind = Q2PT_LIGHT_WINDOWED_SPOT, .origin = { 128, 128, 200 }, .radius = 1,
+		  .color = { 0, 8000, 0 }, .spot_direction = { 0, 0, -1 },
+		  .max_distance = 400, .umbra_angle = 30, .penumbra_angle = 27 },
+		{ .kind = Q2PT_LIGHT_DIRECTIONAL, .origin = { 0, 0, 300 }, .radius = 1,
+		  .color = { 0.4f, 0.05f, 0.05f }, .spot_direction = { 0.3f, 0.2f, -1 } },
 	};
-	r = q2pt_set_lights(context, lights, 2);
-	printf("set 2 lights -> %d\n", r);
+	r = q2pt_set_lights(context, lights, 4);
+	printf("set 4 lights -> %d\n", r);
 	lights_ok &= r == Q2PT_OK;
+	{
+		q2pt_light_t bad = lights[2];
+		bad.penumbra_angle = 40;   /* inner wider than outer */
+		r = q2pt_set_lights(context, &bad, 1);
+		printf("windowed spot with penumbra > umbra -> %d (expected %d)\n", r, Q2PT_ERROR_INVALID_ARGUMENT);
+		lights_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+		bad = lights[2];
+		bad.max_distance = 0;
+		r = q2pt_set_lights(context, &bad, 1);
+		printf("windowed spot with no range -> %d (expected %d)\n", r, Q2PT_ERROR_INVALID_ARGUMENT);
+		lights_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+		bad = lights[3];
+		bad.spot_direction[0] = bad.spot_direction[1] = bad.spot_direction[2] = 0;
+		r = q2pt_set_lights(context, &bad, 1);
+		printf("directional with no direction -> %d (expected %d)\n", r, Q2PT_ERROR_INVALID_ARGUMENT);
+		lights_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+		r = q2pt_set_lights(context, lights, 4);
+		lights_ok &= r == Q2PT_OK;
+	}
 	q2pt_fog_volume_t fog = { .mins = { -256, -256, 0 }, .maxs = { 256, 256, 64 },
 		.color = { 0.6f, 0.6f, 0.65f }, .half_extinction_distance = 160, .softface = 6 };
 	r = q2pt_set_fog(context, &fog, 1);

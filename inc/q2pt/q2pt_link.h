@@ -42,7 +42,7 @@ int32 q2pt_result_t }.
 	CAMERA              float origin[3], forward[3], right[3], up[3], fov_x, fov_y, z_near
 	LIGHTS              uint32 count, then per light: uint32 kind, float origin[3], radius,
 	                    color[3], spot_direction[3], spot_cos_total_width,
-	                    spot_cos_falloff_start
+	                    spot_cos_falloff_start, max_distance, umbra_angle, penumbra_angle
 	FOG                 uint32 count, then per volume: float mins[3], maxs[3], color[3],
 	                    half_extinction_distance, int32 softface
 	LIGHT_DATA,         uint32 count, uint32 size, then size bytes (padded to 4): passed to
@@ -218,6 +218,9 @@ static inline bool q2pt_link_write_lights(q2pt_link_writer_t* w, const q2pt_ligh
 		q2pt_link_put_floats(w, l[i].spot_direction, 3);
 		q2pt_link_put_f32(w, l[i].spot_cos_total_width);
 		q2pt_link_put_f32(w, l[i].spot_cos_falloff_start);
+		q2pt_link_put_f32(w, l[i].max_distance);
+		q2pt_link_put_f32(w, l[i].umbra_angle);
+		q2pt_link_put_f32(w, l[i].penumbra_angle);
 	}
 	return q2pt_link_end(w);
 }
