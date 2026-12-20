@@ -530,6 +530,18 @@ fail:
 	return ret;
 }
 
+#ifdef Q2PT_LIBRARY
+/* Library mode: the last steps of loading a model, for models the host builds in memory
+   (q2pt_set_instances). */
+void MOD_LibraryFinishModel(model_t* model);
+
+void MOD_LibraryFinishModel(model_t* model)
+{
+	compute_missing_model_tangents(model);
+	extract_model_lights(model);
+}
+#endif
+
 #if USE_MD3
 
 #define TAB_SIN(x) qvk.sintab[(x) & 255]

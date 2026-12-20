@@ -22,7 +22,7 @@ q2pt: Q2RTX's path tracer as a library.
 STATUS: PARTLY IMPLEMENTED, in the q2pt_lib target (library mode, no window; the game keeps
 using the q2pt target). Implemented: q2pt_create, q2pt_destroy, q2pt_resize,
 q2pt_set_materials, q2pt_set_material_attribute, q2pt_set_world, q2pt_set_camera,
-q2pt_set_lights, q2pt_set_fog, q2pt_set_light_data, q2pt_set_fog_data,
+q2pt_set_instances, q2pt_set_lights, q2pt_set_fog, q2pt_set_light_data, q2pt_set_fog_data,
 q2pt_reset_accumulation and q2pt_render_to_memory. The rest is still a proposal. One context at a time.
 
 Design rules:
@@ -149,8 +149,8 @@ q2pt_result_t q2pt_set_materials(q2pt_context_t* context, const q2pt_material_t*
 /* ---- Geometry ---- */
 
 /* Triangles are counter-clockwise seen from the front. UVs are in texture repeats, with v
-   going down the image as in Quake II. Normals are not used yet: Q2RTX shades the world with
-   flat triangle normals, plus the material's normal map. */
+   going down the image as in Quake II. The world ignores normals: Q2RTX shades it with flat
+   triangle normals, plus the material's normal map. Instances use them. */
 typedef struct
 {
 	float position[3];
@@ -172,8 +172,14 @@ typedef struct
    All world triangles share one light list (no PVS clusters), which suits editor-sized maps. */
 q2pt_result_t q2pt_set_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count);
 
-/* Replaces the moving meshes for the next frame. Cheaper than q2pt_set_world: only the top
-   level acceleration structure is rebuilt. */
+/* Replaces the instances (entity models and other meshes placed in the world), built before
+   the next frame: at most Q2PT_MAX_INSTANCES meshes, count 0 removes them all. The transform
+   is baked in, so any 3x4 matrix works. Unlike the world, instances do not take part in the
+   world's light list: their emissive triangles light as model lights do in the game.
+   Materials: a name with a file extension is a full path (a model skin, e.g.
+   "models/monsters/soldier/skin.pcx"); otherwise a wall texture as for the world. Normals are
+   used; a vertex with a zero normal gets its triangle's flat normal. */
+#define Q2PT_MAX_INSTANCES 256
 q2pt_result_t q2pt_set_instances(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count);
 
 /* ---- Camera ---- */

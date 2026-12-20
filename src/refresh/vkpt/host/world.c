@@ -56,28 +56,40 @@ static bool is_zero_transform(const float m[12])
 
 static const float identity[12] = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0 };
 
-bsp_t* q2pt_world_build(const q2pt_material_t* materials, uint32_t num_materials,
+bool q2pt_meshes_valid(const q2pt_material_t* materials, uint32_t num_materials,
 	const q2pt_mesh_t* meshes, uint32_t num_meshes)
 {
 	uint32_t num_triangles = 0;
 	for (uint32_t m = 0; m < num_meshes; m++) {
 		const q2pt_mesh_t* mesh = &meshes[m];
 		if (!mesh->vertices || !mesh->indices || !mesh->material_indices)
-			return NULL;
+			return false;
 		for (uint32_t t = 0; t < mesh->triangle_count; t++) {
 			if (mesh->material_indices[t] >= num_materials)
-				return NULL;
+				return false;
 			for (int k = 0; k < 3; k++)
 				if (mesh->indices[t * 3 + k] >= mesh->vertex_count)
-					return NULL;
+					return false;
 		}
+		for (int k = 0; k < 12; k++)
+			if (!isfinite(mesh->transform[k]))
+				return false;
 		num_triangles += mesh->triangle_count;
 	}
 	for (uint32_t i = 0; i < num_materials; i++)
 		if (!materials[i].name || strlen(materials[i].name) >= MAX_TEXNAME)
-			return NULL;
-	if (num_triangles == 0)
+			return false;
+	return num_triangles > 0;
+}
+
+bsp_t* q2pt_world_build(const q2pt_material_t* materials, uint32_t num_materials,
+	const q2pt_mesh_t* meshes, uint32_t num_meshes)
+{
+	if (!q2pt_meshes_valid(materials, num_materials, meshes, num_meshes))
 		return NULL;
+	uint32_t num_triangles = 0;
+	for (uint32_t m = 0; m < num_meshes; m++)
+		num_triangles += meshes[m].triangle_count;
 
 	bsp_t* bsp = Z_Mallocz(sizeof(*bsp) + sizeof(WORLD_NAME));
 	memcpy(bsp->name, WORLD_NAME, sizeof(WORLD_NAME));

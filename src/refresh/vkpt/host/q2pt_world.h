@@ -19,9 +19,15 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #ifndef Q2PT_WORLD_H
 #define Q2PT_WORLD_H
 
+#include <stdbool.h>
 #include "q2pt/q2pt.h"
 
 struct bsp_s;
+
+/* Whether the meshes refer only to existing vertices and materials, with finite transforms
+   and at least one triangle in all. */
+bool q2pt_meshes_valid(const q2pt_material_t* materials, uint32_t num_materials,
+	const q2pt_mesh_t* meshes, uint32_t num_meshes);
 
 /* Builds an in-memory BSP from the meshes (see world.c); NULL if the input is invalid. */
 struct bsp_s* q2pt_world_build(const q2pt_material_t* materials, uint32_t num_materials,

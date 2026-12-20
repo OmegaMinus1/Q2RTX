@@ -24,7 +24,7 @@ a pillar, a block and a light panel in the ceiling (the textures of the TrenchBr
 Writes <prefix>_realtime.ppm (the first frame, real-time path with the denoiser) and
 <prefix>_accumulated.ppm (after accumulating with the camera still), then changes two
 materials as a material editor would and writes <prefix>_materials.ppm, then adds a sphere
-light, a spot light and ground fog and writes <prefix>_lights.ppm. Uses the GPU.
+light, a spot light, ground fog and a crate instance and writes <prefix>_lights.ppm. Uses the GPU.
 Environment: Q2PT_SIZE=WxH (default 1280x720), Q2PT_SET="cvar=value ..." for engine settings.
 */
 
@@ -257,8 +257,29 @@ int main(int argc, char** argv)
 	write_ppm(path, image);
 	printf("after material changes: mean level %.1f\n", mean_level(image));
 
-	/* moving lights and fog */
+	/* an instance: a crate turned 30 degrees, 1.5 times as big, standing on the floor */
 	int lights_ok = 1;
+	{
+		uint32_t first_tri = num_tris;
+		add_box((float[]){ -16, -16, -16 }, (float[]){ 16, 16, 16 }, 0, MAT_WALL, MAT_WALL);
+		const float c = cosf(30.f * (float)M_PI / 180.f) * 1.5f, sn = sinf(30.f * (float)M_PI / 180.f) * 1.5f;
+		q2pt_mesh_t crate = {
+			.vertices = vertices, .vertex_count = num_vertices,
+			.indices = indices + first_tri * 3, .material_indices = material_indices + first_tri,
+			.triangle_count = num_tris - first_tri,
+			.transform = { c, -sn, 0, -150,   sn, c, 0, -40,   0, 0, 1.5f, 24 },
+		};
+		r = q2pt_set_instances(context, &crate, 1);
+		printf("set 1 instance -> %d\n", r);
+		lights_ok &= r == Q2PT_OK;
+		crate.material_indices = (const uint32_t[]){ 99 };
+		crate.triangle_count = 1;
+		r = q2pt_set_instances(context, &crate, 1);
+		printf("instance with a bad material -> %d (expected %d)\n", r, Q2PT_ERROR_INVALID_ARGUMENT);
+		lights_ok &= r == Q2PT_ERROR_INVALID_ARGUMENT;
+	}
+
+	/* moving lights and fog */
 	q2pt_light_t lights[2] = {
 		{ .kind = Q2PT_LIGHT_SPHERE, .origin = { -64, 128, 80 }, .radius = 8,
 		  .color = { 40, 8, 4 } },   /* warm, above the block */

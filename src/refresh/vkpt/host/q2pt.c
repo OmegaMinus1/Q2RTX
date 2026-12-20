@@ -42,6 +42,7 @@ a camera move switches back to the real-time, denoised path for that frame.
 #include "refresh/debug.h"
 #include "../fog.h"
 #include "hostdata.h"
+#include "q2pt_instances.h"
 #include "refresh/refresh.h"
 #include "refresh/images.h"
 #include "../vkpt.h"
@@ -57,6 +58,12 @@ struct q2pt_context_s {
 
 	q2pt_mesh_t* world;           /* a copy of the last q2pt_set_world, for rebuilding */
 	uint32_t num_world_meshes;
+
+	q2pt_mesh_t* instances;       /* a copy of the last q2pt_set_instances */
+	uint32_t num_instances;
+	qhandle_t instance_models[Q2PT_MAX_INSTANCES];
+	entity_t instance_entities[Q2PT_MAX_INSTANCES];
+	bool instances_dirty;         /* models to build before the next frame */
 	bool world_dirty;             /* a material change needs the world built again */
 
 	q2pt_camera_t camera;
@@ -148,21 +155,21 @@ static void free_materials(q2pt_context_t* context)
 	context->num_materials = 0;
 }
 
-static void free_world_copy(q2pt_context_t* context)
+static void free_meshes(q2pt_mesh_t** meshes, uint32_t* count)
 {
-	for (uint32_t i = 0; i < context->num_world_meshes; i++) {
-		Z_Free((void*)context->world[i].vertices);
-		Z_Free((void*)context->world[i].indices);
-		Z_Free((void*)context->world[i].material_indices);
+	for (uint32_t i = 0; i < *count; i++) {
+		Z_Free((void*)(*meshes)[i].vertices);
+		Z_Free((void*)(*meshes)[i].indices);
+		Z_Free((void*)(*meshes)[i].material_indices);
 	}
-	Z_Free(context->world);
-	context->world = NULL;
-	context->num_world_meshes = 0;
+	Z_Free(*meshes);
+	*meshes = NULL;
+	*count = 0;
 }
 
-static void copy_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count)
+static void copy_meshes(q2pt_mesh_t** dst_meshes, uint32_t* dst_count, const q2pt_mesh_t* meshes, uint32_t count)
 {
-	q2pt_mesh_t* copy = Z_Mallocz(count * sizeof(*copy));
+	q2pt_mesh_t* copy = count ? Z_Mallocz(count * sizeof(*copy)) : NULL;
 	for (uint32_t i = 0; i < count; i++) {
 		const q2pt_mesh_t* m = &meshes[i];
 		copy[i] = *m;
@@ -173,11 +180,19 @@ static void copy_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint3
 		copy[i].indices = memcpy(Z_Malloc(isize ? isize : 1), m->indices, isize);
 		copy[i].material_indices = memcpy(Z_Malloc(msize ? msize : 1), m->material_indices, msize);
 	}
-	free_world_copy(context);
-	q2pt_hostdata_set(Q2PT_HOST_DATA_LIGHTS, NULL, 0, 0);
-	q2pt_hostdata_set(Q2PT_HOST_DATA_FOG, NULL, 0, 0);
-	context->world = copy;
-	context->num_world_meshes = count;
+	free_meshes(dst_meshes, dst_count);
+	*dst_meshes = copy;
+	*dst_count = count;
+}
+
+static void free_world_copy(q2pt_context_t* context)
+{
+	free_meshes(&context->world, &context->num_world_meshes);
+}
+
+static void copy_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count)
+{
+	copy_meshes(&context->world, &context->num_world_meshes, meshes, count);
 }
 
 static bool valid_context(const q2pt_context_t* context)
@@ -263,7 +278,53 @@ static q2pt_result_t load_world(q2pt_context_t* context, const q2pt_mesh_t* mesh
 
 	context->world_loaded = true;
 	context->world_dirty = false;
+	/* loading a world frees models of the previous registration, the instances among them */
+	memset(context->instance_models, 0, sizeof(context->instance_models));
+	context->instances_dirty = context->num_instances > 0;
 	num_accumulated_frames = 0;
+	return Q2PT_OK;
+}
+
+q2pt_result_t q2pt_set_instances(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count)
+{
+	if (!valid_context(context) || (count && !meshes) || count > Q2PT_MAX_INSTANCES)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+	for (uint32_t i = 0; i < count; i++)
+		if (!q2pt_meshes_valid(context->materials, context->num_materials, &meshes[i], 1))
+			return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	copy_meshes(&context->instances, &context->num_instances, meshes, count);
+	context->instances_dirty = true;
+	num_accumulated_frames = 0;
+	return Q2PT_OK;
+}
+
+static q2pt_result_t build_instances(q2pt_context_t* context)
+{
+	bool ok;
+	int ret = 0;
+	ENGINE_CALL(ok,
+		/* the models of the last set may be in use by frames in flight */
+		vkDeviceWaitIdle(qvk.device);
+		q2pt_instances_free(context->instance_models, Q2PT_MAX_INSTANCES);
+		ret = q2pt_instances_build(context->instances, context->num_instances,
+			context->materials, context->num_materials, context->instance_models));
+	if (!ok)
+		return Q2PT_ERROR_VULKAN;
+	if (ret == Q_ERR_OUT_OF_SLOTS || ret == Q_ERR(ENOMEM))
+		return Q2PT_ERROR_OUT_OF_MEMORY;
+	if (ret)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	memset(context->instance_entities, 0, sizeof(context->instance_entities));
+	for (uint32_t i = 0; i < context->num_instances; i++) {
+		entity_t* e = &context->instance_entities[i];
+		e->model = context->instance_models[i];
+		e->scale = 1.f;
+		e->alpha = 1.f;
+		e->id = (int)i + 1;
+	}
+	context->instances_dirty = false;
 	return Q2PT_OK;
 }
 
@@ -340,6 +401,12 @@ static q2pt_result_t render_frame(q2pt_context_t* context)
 			return result;
 	}
 
+	if (context->instances_dirty) {
+		q2pt_result_t result = build_instances(context);
+		if (result != Q2PT_OK)
+			return result;
+	}
+
 	bool still = !context->camera_moved;
 	if (context->camera_moved) {
 		num_accumulated_frames = 0;
@@ -365,6 +432,8 @@ static q2pt_result_t render_frame(q2pt_context_t* context)
 	/* the host's own light or fog data switches the built-in ones off */
 	bool host_lights = q2pt_hostdata_is_set(Q2PT_HOST_DATA_LIGHTS);
 	bool host_fog = q2pt_hostdata_is_set(Q2PT_HOST_DATA_FOG);
+	refdef.entities = context->instance_entities;
+	refdef.num_entities = (int)context->num_instances;
 	refdef.dlights = context->lights;
 	refdef.num_dlights = host_lights ? 0 : (int)context->num_lights;
 	if (context->fog_set || host_fog) {
