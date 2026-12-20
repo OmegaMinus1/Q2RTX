@@ -21,6 +21,12 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "q2pt/q2pt.h"
 
+#include <setjmp.h>
+
+/* While set, Com_Error jumps here after logging instead of aborting, so an API call can
+   return an error. The engine's state after such an error is not cleaned up. */
+extern jmp_buf* q2pt_host_error_jump;
+
 /* Library mode only (see host.c). Without q2pt_host_set, files are read from the current
    directory and messages go to stdout and stderr. */
 void q2pt_host_set(const q2pt_host_t* host);

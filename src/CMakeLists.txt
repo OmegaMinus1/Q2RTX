@@ -546,23 +546,40 @@ IF (TARGET client)
         TARGET_INCLUDE_DIRECTORIES(q2pt_host PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
         TARGET_COMPILE_OPTIONS(q2pt_host PRIVATE $<TARGET_PROPERTY:client,COMPILE_OPTIONS>)
 
-        # Links all of q2pt against q2pt_host alone, to prove the library needs no client code.
+        # The path tracer for hosts other than the game: the same sources as q2pt, built with
+        # Q2PT_LIBRARY (no window; renders into images of its own) and the q2pt API.
+        ADD_LIBRARY(q2pt_lib STATIC ${SRC_VKPT} ${HEADERS_VKPT}
+            refresh/vkpt/host/q2pt.c)
+        TARGET_COMPILE_DEFINITIONS(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS> Q2PT_LIBRARY=1)
+        TARGET_INCLUDE_DIRECTORIES(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
+        TARGET_COMPILE_OPTIONS(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,COMPILE_OPTIONS>)
+        add_dependencies(q2pt_lib shaders)
+        TARGET_LINK_LIBRARIES(q2pt_lib q2pt_host)
+        IF (WIN32)
+            TARGET_LINK_LIBRARIES(q2pt_lib vulkan-1)
+        ELSE ()
+            TARGET_LINK_LIBRARIES(q2pt_lib vulkan m)
+        ENDIF()
+        TARGET_LINK_LIBRARIES(q2pt_lib stb tinyobjloader z)
+        if (USE_SYSTEM_SDL2)
+            TARGET_LINK_LIBRARIES(q2pt_lib SDL2)
+        else()
+            TARGET_LINK_LIBRARIES(q2pt_lib SDL2-static)
+        endif()
+
+        # Links all of q2pt_lib against q2pt_host alone, to prove the library needs no client code.
         ADD_EXECUTABLE(q2pt_linktest refresh/vkpt/host/linktest.c)
         TARGET_COMPILE_DEFINITIONS(q2pt_linktest PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS>)
         TARGET_INCLUDE_DIRECTORIES(q2pt_linktest PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
-        TARGET_LINK_LIBRARIES(q2pt_linktest "$<LINK_LIBRARY:WHOLE_ARCHIVE,q2pt>" q2pt_host)
-        IF (WIN32)
-            TARGET_LINK_LIBRARIES(q2pt_linktest vulkan-1)
-        ELSE ()
-            TARGET_LINK_LIBRARIES(q2pt_linktest vulkan m)
-        ENDIF()
-        TARGET_LINK_LIBRARIES(q2pt_linktest stb tinyobjloader z)
-        if (USE_SYSTEM_SDL2)
-            TARGET_LINK_LIBRARIES(q2pt_linktest SDL2)
-        else()
-            TARGET_LINK_LIBRARIES(q2pt_linktest SDL2-static)
-        endif()
+        TARGET_LINK_LIBRARIES(q2pt_linktest "$<LINK_LIBRARY:WHOLE_ARCHIVE,q2pt_lib>")
         SET_TARGET_PROPERTIES(q2pt_linktest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+        # Starts and stops the path tracer through the q2pt API with no window (uses the GPU):
+        # q2pt_createtest <baseq2 directory>
+        ADD_EXECUTABLE(q2pt_createtest refresh/vkpt/host/createtest.c)
+        TARGET_INCLUDE_DIRECTORIES(q2pt_createtest PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
+        TARGET_LINK_LIBRARIES(q2pt_createtest q2pt_lib)
+        SET_TARGET_PROPERTIES(q2pt_createtest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
         IF (WIN32)
         TARGET_LINK_LIBRARIES(client vulkan-1)
         ELSE ()

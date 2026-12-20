@@ -51,6 +51,15 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include <string.h>
 #include <assert.h>
 
+/* Library mode (Q2PT_LIBRARY, target q2pt_lib) has no window: instead of a swap chain it
+   renders into images of its own, which the host reads or copies. The game's build is
+   unchanged. SWAP_CHAIN_LIVE is "there is something to draw into" in both. */
+#ifdef Q2PT_LIBRARY
+#define SWAP_CHAIN_LIVE (qvk.num_swap_chain_images > 0)
+#else
+#define SWAP_CHAIN_LIVE qvk.swap_chain
+#endif
+
 cvar_t *cvar_profiler = NULL;
 cvar_t *cvar_profiler_samples = NULL;
 cvar_t *cvar_profiler_scale = NULL;
@@ -622,10 +631,89 @@ static bool pick_surface_format_sdr(picked_surface_format_t* picked_fmt, const V
 	return false;
 }
 
+#ifdef Q2PT_LIBRARY
+#define HEADLESS_IMAGE_COUNT 2
+static VkDeviceMemory headless_image_memory[HEADLESS_IMAGE_COUNT];
+
+/* Library mode's swap chain: two sRGB images the size of the render target. They take the
+   same layouts as swap chain images (PRESENT_SRC_KHR between frames), so the rest of the
+   path tracer does not know the difference. */
+static VkResult
+create_headless_images(void)
+{
+	qvk.surf_format.format = VK_FORMAT_R8G8B8A8_SRGB;
+	qvk.surf_format.colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+	qvk.surf_is_hdr = false;
+	qvk.surf_vsync = (cvar_vsync->integer != 0);
+	qvk.present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+	qvk.extent_unscaled.width = qvk.draw_width;
+	qvk.extent_unscaled.height = qvk.draw_height;
+
+	qvk.num_swap_chain_images = HEADLESS_IMAGE_COUNT;
+	qvk.swap_chain_images = calloc(HEADLESS_IMAGE_COUNT, sizeof(*qvk.swap_chain_images));
+	qvk.swap_chain_image_views = calloc(HEADLESS_IMAGE_COUNT, sizeof(*qvk.swap_chain_image_views));
+	qvk.current_swap_chain_image_index = 0;
+
+	for (int i = 0; i < HEADLESS_IMAGE_COUNT; i++) {
+		VkImageCreateInfo image_info = {
+			.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+			.imageType     = VK_IMAGE_TYPE_2D,
+			.format        = qvk.surf_format.format,
+			.extent        = { qvk.extent_unscaled.width, qvk.extent_unscaled.height, 1 },
+			.mipLevels     = 1,
+			.arrayLayers   = 1,
+			.samples       = VK_SAMPLE_COUNT_1_BIT,
+			.tiling        = VK_IMAGE_TILING_OPTIMAL,
+			.usage         = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+			               | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+			               | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+			               | VK_IMAGE_USAGE_SAMPLED_BIT,
+			.sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
+			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+		};
+		_VK(vkCreateImage(qvk.device, &image_info, NULL, &qvk.swap_chain_images[i]));
+
+		VkMemoryRequirements mem_req;
+		vkGetImageMemoryRequirements(qvk.device, qvk.swap_chain_images[i], &mem_req);
+		_VK(allocate_gpu_memory(mem_req, &headless_image_memory[i]));
+		_VK(vkBindImageMemory(qvk.device, qvk.swap_chain_images[i], headless_image_memory[i], 0));
+
+		VkImageViewCreateInfo view_info = {
+			.sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+			.image            = qvk.swap_chain_images[i],
+			.viewType         = VK_IMAGE_VIEW_TYPE_2D,
+			.format           = qvk.surf_format.format,
+			.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+		};
+		_VK(vkCreateImageView(qvk.device, &view_info, NULL, &qvk.swap_chain_image_views[i]));
+	}
+
+	VkCommandBuffer cmd_buf = vkpt_begin_command_buffer(&qvk.cmd_buffers_graphics);
+	for (int i = 0; i < HEADLESS_IMAGE_COUNT; i++) {
+		IMAGE_BARRIER(cmd_buf,
+			.image = qvk.swap_chain_images[i],
+			.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+			.srcAccessMask = 0,
+			.dstAccessMask = 0,
+			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+		);
+	}
+	vkpt_submit_command_buffer_simple(cmd_buf, qvk.queue_graphics, true);
+	vkpt_wait_idle(qvk.queue_graphics, &qvk.cmd_buffers_graphics);
+
+	return VK_SUCCESS;
+}
+#endif
+
 VkResult
 create_swapchain(void)
 {
 	num_accumulated_frames = 0;
+
+#ifdef Q2PT_LIBRARY
+	return create_headless_images();
+#endif
 
 	/* create swapchain (query details and ignore them afterwards :-) )*/
 	VkSurfaceCapabilitiesKHR surf_capabilities;
@@ -875,6 +963,13 @@ init_vulkan(void)
 	
 	/* instance extensions */
 
+#ifdef Q2PT_LIBRARY
+	/* no window, but VK_KHR_swapchain (for the image layouts) and the colour space
+	   extension still need VK_KHR_surface; the loader always has it */
+	static const char* library_extensions[] = { VK_KHR_SURFACE_EXTENSION_NAME };
+	qvk.num_sdl2_extensions = LENGTH(library_extensions);
+	qvk.sdl2_extensions = library_extensions;
+#else
 	if (!SDL_Vulkan_GetInstanceExtensions(qvk.window, &qvk.num_sdl2_extensions, NULL)) {
 		Com_EPrintf("Couldn't get SDL2 Vulkan extension count\n");
 		return false;
@@ -890,6 +985,7 @@ init_vulkan(void)
 	for (int i = 0; i < qvk.num_sdl2_extensions; i++) {
 		Com_Printf("  %s\n", qvk.sdl2_extensions[i]);
 	}
+#endif
 
 	int num_inst_ext_max = qvk.num_sdl2_extensions + LENGTH(vk_requested_instance_extensions) + NUM_OPTIONAL_INSTANCE_EXTENSIONS;
 	const char **ext = alloca(sizeof(const char *) * num_inst_ext_max);
@@ -985,11 +1081,13 @@ init_vulkan(void)
 
 	_VK(qvkCreateDebugUtilsMessengerEXT(qvk.instance, &dbg_create_info, NULL, &qvk.dbg_messenger));
 
+#ifndef Q2PT_LIBRARY
 	/* create surface */
 	if(!SDL_Vulkan_CreateSurface(qvk.window, qvk.instance, &qvk.surface)) {
 		Com_EPrintf("SDL2 could not create a surface!\n");
 		return false;
 	}
+#endif
 
 	/* pick physical device (iterate over all but pick device 0 anyways) */
 	uint32_t num_devices = 0;
@@ -1273,8 +1371,12 @@ init_vulkan(void)
 	for(int i = 0; i < num_queue_families; i++) {
 		if(!queue_families[i].queueCount)
 			continue;
+#ifdef Q2PT_LIBRARY
+		VkBool32 present_support = 1;
+#else
 		VkBool32 present_support = 0;
 		vkGetPhysicalDeviceSurfaceSupportKHR(qvk.physical_device, i, qvk.surface, &present_support);
+#endif
 
 		const int supports_graphics = queue_families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT;
 		const int supports_compute = queue_families[i].queueFlags & VK_QUEUE_COMPUTE_BIT;
@@ -1597,6 +1699,11 @@ destroy_swapchain(void)
 	for(int i = 0; i < qvk.num_swap_chain_images; i++) {
 		vkDestroyImageView  (qvk.device, qvk.swap_chain_image_views[i], NULL);
 		qvk.swap_chain_image_views[i] = VK_NULL_HANDLE;
+#ifdef Q2PT_LIBRARY
+		vkDestroyImage(qvk.device, qvk.swap_chain_images[i], NULL);
+		vkFreeMemory(qvk.device, headless_image_memory[i], NULL);
+		headless_image_memory[i] = VK_NULL_HANDLE;
+#endif
 	}
 	free(qvk.swap_chain_image_views);
 	qvk.swap_chain_image_views = NULL;
@@ -2960,7 +3067,7 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 void
 R_RenderFrame_RTX(refdef_t *fd)
 {
-	if (!qvk.swap_chain)
+	if (!SWAP_CHAIN_LIVE)
 		return;
 
 	vkpt_refdef.fd = fd;
@@ -3349,9 +3456,14 @@ recreate_swapchain(void)
 	vkDeviceWaitIdle(qvk.device);
 	vkpt_destroy_all(VKPT_INIT_SWAPCHAIN_RECREATE);
 	destroy_swapchain();
+#ifdef Q2PT_LIBRARY
+	qvk.draw_width = r_config.width;
+	qvk.draw_height = r_config.height;
+#else
 	SDL_Vulkan_GetDrawableSize(qvk.window, &qvk.draw_width, &qvk.draw_height);
 	r_config.width = qvk.draw_width;
 	r_config.height = qvk.draw_height;
+#endif
 	create_swapchain();
 	vkpt_initialize_all(VKPT_INIT_SWAPCHAIN_RECREATE);
 
@@ -3492,8 +3604,11 @@ R_BeginFrame_RTX(void)
 	}
 
 	bool mode_changed = (qvk.draw_width != r_config.width) || (qvk.draw_height != r_config.height);
-	if (!qvk.swap_chain || mode_changed)
+	if (!SWAP_CHAIN_LIVE || mode_changed)
 	{
+#ifdef Q2PT_LIBRARY
+		recreate_swapchain();
+#else
 		VkSurfaceCapabilitiesKHR surf_capabilities;
 		vkGetPhysicalDeviceSurfaceCapabilitiesKHR(qvk.physical_device, qvk.surface, &surf_capabilities);
 
@@ -3502,6 +3617,7 @@ R_BeginFrame_RTX(void)
 		{
 			recreate_swapchain();
 		}
+#endif
 	}
 
 	drs_process();
@@ -3521,11 +3637,25 @@ R_BeginFrame_RTX(void)
 		recreate_swapchain();
 	}
 
+#ifndef Q2PT_LIBRARY
 retry:;
+#endif
 
-	if (!qvk.swap_chain) // we're minimized, don't render
+	if (!SWAP_CHAIN_LIVE) // we're minimized, don't render
 		return;
 
+#ifdef Q2PT_LIBRARY
+	qvk.current_swap_chain_image_index = (qvk.current_swap_chain_image_index + 1) % qvk.num_swap_chain_images;
+	{
+		/* the frame waits on image_available, as it would for a real swap chain */
+		VkSubmitInfo signal_info = {
+			.sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+			.signalSemaphoreCount = 1,
+			.pSignalSemaphores    = &qvk.semaphores[qvk.current_frame_index][0].image_available,
+		};
+		_VK(vkQueueSubmit(qvk.queue_graphics, 1, &signal_info, VK_NULL_HANDLE));
+	}
+#else
 #ifdef VKPT_DEVICE_GROUPS
 	VkAcquireNextImageInfoKHR acquire_info = {
 		.sType = VK_STRUCTURE_TYPE_ACQUIRE_NEXT_IMAGE_INFO_KHR,
@@ -3548,6 +3678,7 @@ retry:;
 	else if(res_swapchain != VK_SUCCESS) {
 		Com_EPrintf("Error %d in vkAcquireNextImageKHR\n", res_swapchain);
 	}
+#endif
 
 	if (qvk.wait_for_idle_frames) {
 		vkDeviceWaitIdle(qvk.device);
@@ -3583,7 +3714,7 @@ R_EndFrame_RTX(void)
 {
 	LOG_FUNC();
 
-	if (!qvk.swap_chain)
+	if (!SWAP_CHAIN_LIVE)
 	{
 		vkpt_draw_clear_stretch_pics();
 		return;
@@ -3668,6 +3799,21 @@ R_EndFrame_RTX(void)
 	}
 #endif
 
+#ifdef Q2PT_LIBRARY
+	{
+		/* nothing is presented: wait on render_finished so it can be signalled again */
+		VkPipelineStageFlags stages[VKPT_MAX_GPUS];
+		for (int gpu = 0; gpu < qvk.device_count; gpu++)
+			stages[gpu] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+		VkSubmitInfo wait_info = {
+			.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+			.waitSemaphoreCount = qvk.device_count,
+			.pWaitSemaphores    = signal_semaphores,
+			.pWaitDstStageMask  = stages,
+		};
+		_VK(vkQueueSubmit(qvk.queue_graphics, 1, &wait_info, VK_NULL_HANDLE));
+	}
+#else
 	VkPresentInfoKHR present_info = {
 		.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 		.waitSemaphoreCount = qvk.device_count,
@@ -3696,6 +3842,7 @@ R_EndFrame_RTX(void)
 	if(res_present == VK_ERROR_OUT_OF_DATE_KHR || res_present == VK_SUBOPTIMAL_KHR) {
 		recreate_swapchain();
 	}
+#endif
 	qvk.frame_counter++;
 }
 

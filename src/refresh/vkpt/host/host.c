@@ -54,6 +54,7 @@ real engine instead and never sees this file.
 
 #include <SDL.h>
 
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,6 +110,8 @@ void q2pt_host_set(const q2pt_host_t* h)
 
 /* ---- console output and errors (common/common.c) ---- */
 
+jmp_buf* q2pt_host_error_jump;
+
 cvar_t* cl_paused;
 cvar_t* sv_paused;
 
@@ -138,6 +141,8 @@ void Com_Error(error_type_t code, const char* fmt, ...)
 	Q_strlcat(msg, "\n", sizeof(msg));
 	host.log(host.user, Q2PT_LOG_ERROR, msg);
 	(void)code;
+	if (q2pt_host_error_jump)
+		longjmp(*q2pt_host_error_jump, 1);
 	abort();
 }
 
@@ -378,6 +383,8 @@ int FS_FPrintf(qhandle_t f, const char* format, ...)
 int FS_LoadFileEx(const char* path, void** buffer, unsigned flags, memtag_t tag)
 {
 	(void)flags;
+	if (buffer)
+		*buffer = NULL;
 	size_t size = 0;
 	void* data = host_load(path, &size);
 	if (!data)
@@ -525,7 +532,19 @@ size_t FS_NormalizePathBuffer(char *out, const char *in, size_t size)
 /* ---- refresh interface (client/refresh.c): the pointers the path tracer fills in ---- */
 
 int registration_sequence;
-vid_driver_t vid;
+
+/* there is no window: the path tracer renders into its own images (see main.c) */
+static bool host_vid_init(graphics_api_t api) { return api == GAPI_VULKAN; }
+static void host_vid_shutdown(void) {}
+static bool host_vid_get_mouse_motion(int* dx, int* dy) { (void)dx; (void)dy; return false; }
+
+vid_driver_t vid = {
+	.name = "q2pt",
+	.init = host_vid_init,
+	.shutdown = host_vid_shutdown,
+	.fatal_shutdown = host_vid_shutdown,
+	.get_mouse_motion = host_vid_get_mouse_motion,
+};
 
 /* as in src/client/refresh.c, but there is no 2D screen to scale automatically to */
 float R_ClampScale(cvar_t* var)
@@ -661,6 +680,8 @@ void q2pt_host_init(void)
 	sv_paused = Cvar_Get("sv_paused", "0", 0);
 	fs_game = Cvar_Get("game", "", 0);
 	gl_use_hd_assets = Cvar_Get("gl_use_hd_assets", "0", 0);
+	/* one GPU: library mode has no multi-GPU (device group) path */
+	Cvar_Get("sli", "0", 0);
 	cls.ref_type = REF_TYPE_VKPT;
 	cl_player_model = Cvar_Get("cl_player_model", va("%d", CL_PLAYER_MODEL_FIRST_PERSON), 0);
 	info_hand = Cvar_Get("hand", "0", 0);
