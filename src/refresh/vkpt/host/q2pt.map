@@ -1,0 +1,27 @@
+/* libq2pt.so exports the q2pt API (inc/q2pt/q2pt.h) and nothing else. */
+{
+	global:
+		q2pt_accumulated_frames;
+		q2pt_create;
+		q2pt_create_shared_image;
+		q2pt_destroy;
+		q2pt_destroy_shared_image;
+		q2pt_get_vulkan;
+		q2pt_render;
+		q2pt_render_shared;
+		q2pt_render_to_memory;
+		q2pt_reset_accumulation;
+		q2pt_resize;
+		q2pt_set_camera;
+		q2pt_set_fog;
+		q2pt_set_fog_data;
+		q2pt_set_instances;
+		q2pt_set_light_data;
+		q2pt_set_lights;
+		q2pt_set_material_attribute;
+		q2pt_set_materials;
+		q2pt_set_option;
+		q2pt_set_world;
+	local:
+		*;
+};

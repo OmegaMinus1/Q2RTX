@@ -291,6 +291,7 @@ vkpt_physical_sky_initialize()
 		ATTACH_LABEL_VARIABLE(pipeline_layout_resolve, PIPELINE_LAYOUT);
 	}
 
+#ifndef Q2PT_LIBRARY /* library mode: no SDL, the host owns input */
 	if (!sdl_initialized)
 	{
 		SDL_InitSubSystem(SDL_INIT_JOYSTICK);
@@ -305,6 +306,7 @@ vkpt_physical_sky_initialize()
 			break;
 		}
 	}
+#endif
 
 
 
@@ -325,11 +327,13 @@ vkpt_physical_sky_destroy()
 	pipeline_layout_resolve = VK_NULL_HANDLE;
 	destroyEnvTexture();
 
+#ifndef Q2PT_LIBRARY
 	if (game_controller)
 	{
 		SDL_GameControllerClose(game_controller);
 		game_controller = 0;
 	}
+#endif
 
 	return VK_SUCCESS;
 }
@@ -551,6 +555,7 @@ static void change_image_layouts(VkImage image, const VkImageSubresourceRange* s
 static void
 process_gamepad_input(void)
 {
+#ifndef Q2PT_LIBRARY
 	static uint32_t prev_milliseconds = 0;
 	uint32_t curr_milliseconds = Sys_Milliseconds();
 	if (!prev_milliseconds)
@@ -598,6 +603,7 @@ process_gamepad_input(void)
 			sun_elevation->changed(sun_elevation);
 		}
 	}
+#endif
 }
 
 void vkpt_next_sun_preset()

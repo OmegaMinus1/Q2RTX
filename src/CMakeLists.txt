@@ -575,6 +575,32 @@ IF (TARGET client)
             TARGET_LINK_LIBRARIES(q2pt_lib SDL2-static)
         endif()
 
+        # libq2pt.so: q2pt_lib and q2pt_host as one shared library that exports only the q2pt_*
+        # calls (src/refresh/vkpt/host/q2pt.map), for hosts with build systems of their own,
+        # such as TrenchBroom. The same sources, compiled again as position-independent code.
+        IF (UNIX AND NOT APPLE)
+        ADD_LIBRARY(q2pt_shared SHARED ${SRC_VKPT} ${HEADERS_VKPT}
+            refresh/vkpt/host/q2pt.c
+            refresh/vkpt/host/world.c
+            refresh/vkpt/host/hostdata.c
+            refresh/vkpt/host/instances.c
+            refresh/vkpt/host/target.c
+            refresh/vkpt/host/host.c
+            ${Q2PT_ENGINE_SOURCES})
+        TARGET_COMPILE_DEFINITIONS(q2pt_shared PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS> Q2PT_LIBRARY=1)
+        TARGET_INCLUDE_DIRECTORIES(q2pt_shared PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
+        TARGET_COMPILE_OPTIONS(q2pt_shared PRIVATE $<TARGET_PROPERTY:client,COMPILE_OPTIONS>)
+        add_dependencies(q2pt_shared shaders)
+        TARGET_LINK_LIBRARIES(q2pt_shared vulkan m stb tinyobjloader z)
+        TARGET_LINK_OPTIONS(q2pt_shared PRIVATE
+            "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/host/q2pt.map"
+            "-Wl,--no-undefined")
+        SET_TARGET_PROPERTIES(q2pt_shared PROPERTIES
+            OUTPUT_NAME q2pt
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+            LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/host/q2pt.map")
+        ENDIF()
+
         # Links all of q2pt_lib against q2pt_host alone, to prove the library needs no client code.
         ADD_EXECUTABLE(q2pt_linktest refresh/vkpt/host/linktest.c)
         TARGET_COMPILE_DEFINITIONS(q2pt_linktest PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS>)
