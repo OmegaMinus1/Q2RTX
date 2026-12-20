@@ -43,6 +43,7 @@ a camera move switches back to the real-time, denoised path for that frame.
 #include "../fog.h"
 #include "hostdata.h"
 #include "q2pt_instances.h"
+#include "q2pt_target.h"
 #include "refresh/refresh.h"
 #include "refresh/images.h"
 #include "../vkpt.h"
@@ -64,6 +65,8 @@ struct q2pt_context_s {
 	qhandle_t instance_models[Q2PT_MAX_INSTANCES];
 	entity_t instance_entities[Q2PT_MAX_INSTANCES];
 	bool instances_dirty;         /* models to build before the next frame */
+
+	uint32_t shared_width, shared_height;   /* the shared image's size; 0 when there is none */
 	bool world_dirty;             /* a material change needs the world built again */
 
 	q2pt_camera_t camera;
@@ -206,7 +209,7 @@ void q2pt_destroy(q2pt_context_t* context)
 		return;
 
 	bool ok;
-	ENGINE_CALL(ok, R_Shutdown(true); vkpt_library_release_world());
+	ENGINE_CALL(ok, q2pt_target_destroy_shared(); R_Shutdown(true); vkpt_library_release_world());
 	(void)ok;
 	free_materials(context);
 	free_world_copy(context);
@@ -559,6 +562,78 @@ q2pt_result_t q2pt_set_light_data(q2pt_context_t* context, const void* data, siz
 q2pt_result_t q2pt_set_fog_data(q2pt_context_t* context, const void* data, size_t size, uint32_t count)
 {
 	return set_host_data(context, Q2PT_HOST_DATA_FOG, data, size, count);
+}
+
+q2pt_result_t q2pt_get_vulkan(q2pt_context_t* context, q2pt_vulkan_t* out)
+{
+	if (!valid_context(context) || !out)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+	q2pt_target_device(out);
+	return Q2PT_OK;
+}
+
+q2pt_result_t q2pt_render(q2pt_context_t* context, const q2pt_target_t* target)
+{
+	if (!valid_context(context) || !target || !target->image)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	q2pt_result_t result = render_frame(context);
+	if (result != Q2PT_OK)
+		return result;
+
+	bool ok;
+	VkResult res = VK_SUCCESS;
+	ENGINE_CALL(ok, res = q2pt_target_copy(target->image, target->final_layout,
+		target->wait_semaphore, target->signal_semaphore));
+	return ok && res == VK_SUCCESS ? Q2PT_OK : Q2PT_ERROR_VULKAN;
+}
+
+q2pt_result_t q2pt_create_shared_image(q2pt_context_t* context, q2pt_shared_image_t* out)
+{
+	if (!valid_context(context) || !out)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	/* the render images follow a resize at the next frame: make the shared one at that size */
+	bool ok;
+	VkResult res = VK_SUCCESS;
+	ENGINE_CALL(ok, res = q2pt_target_create_shared(context->width, context->height, out));
+	if (!ok)
+		return Q2PT_ERROR_VULKAN;
+	if (res == VK_ERROR_EXTENSION_NOT_PRESENT)
+		return Q2PT_ERROR_NOT_SUPPORTED;
+	if (res != VK_SUCCESS)
+		return res == VK_ERROR_OUT_OF_DEVICE_MEMORY || res == VK_ERROR_OUT_OF_HOST_MEMORY
+			? Q2PT_ERROR_OUT_OF_MEMORY : Q2PT_ERROR_VULKAN;
+	context->shared_width = out->width;
+	context->shared_height = out->height;
+	return Q2PT_OK;
+}
+
+q2pt_result_t q2pt_render_shared(q2pt_context_t* context, bool wait_for_release)
+{
+	if (!valid_context(context) || !context->shared_width)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+	if (context->shared_width != context->width || context->shared_height != context->height)
+		return Q2PT_ERROR_SIZE_CHANGED;
+
+	q2pt_result_t result = render_frame(context);
+	if (result != Q2PT_OK)
+		return result;
+
+	bool ok;
+	VkResult res = VK_SUCCESS;
+	ENGINE_CALL(ok, res = q2pt_target_render_shared(wait_for_release));
+	return ok && res == VK_SUCCESS ? Q2PT_OK : Q2PT_ERROR_VULKAN;
+}
+
+void q2pt_destroy_shared_image(q2pt_context_t* context)
+{
+	if (!valid_context(context))
+		return;
+	bool ok;
+	ENGINE_CALL(ok, q2pt_target_destroy_shared());
+	(void)ok;
+	context->shared_width = context->shared_height = 0;
 }
 
 q2pt_result_t q2pt_render_to_memory(q2pt_context_t* context, uint8_t* rgba8, size_t size)

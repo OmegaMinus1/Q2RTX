@@ -473,10 +473,21 @@ static const char *optional_instance_extension_name[NUM_OPTIONAL_INSTANCE_EXTENS
 #undef VK_OPT_EXT_DO
 };
 
+#ifdef Q2PT_LIBRARY
+/* library mode: sharing the result with the host's OpenGL (q2pt_create_shared_image) */
+#define OPTIONAL_DEVICE_EXTENSIONS_LIBRARY			\
+	VK_OPT_EXT_DO(VK_KHR_EXTERNAL_MEMORY_FD)		\
+	VK_OPT_EXT_DO(VK_KHR_EXTERNAL_SEMAPHORE_FD)
+bool vkpt_library_has_external_fd;
+#else
+#define OPTIONAL_DEVICE_EXTENSIONS_LIBRARY
+#endif
+
 #define OPTIONAL_DEVICE_EXTENSIONS					\
 	VK_OPT_EXT_DO(VK_KHR_LINE_RASTERIZATION)		\
 	VK_OPT_EXT_DO(VK_KHR_SHADER_NON_SEMANTIC_INFO)	\
-	VK_OPT_EXT_DO(VK_EXT_DEBUG_MARKER)
+	VK_OPT_EXT_DO(VK_EXT_DEBUG_MARKER)				\
+	OPTIONAL_DEVICE_EXTENSIONS_LIBRARY
 
 enum optional_device_extension_id
 {
@@ -1326,6 +1337,11 @@ init_vulkan(void)
 			}
 		}
 	}
+
+#ifdef Q2PT_LIBRARY
+	vkpt_library_has_external_fd = available_optional_device_extensions[OPT_EXT_VK_KHR_EXTERNAL_MEMORY_FD]
+		&& available_optional_device_extensions[OPT_EXT_VK_KHR_EXTERNAL_SEMAPHORE_FD];
+#endif
 
 	// Query device 16-bit float capabilities
 	VkPhysicalDevice16BitStorageFeatures features_16bit_storage = {

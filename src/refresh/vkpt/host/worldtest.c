@@ -24,7 +24,8 @@ a pillar, a block and a light panel in the ceiling (the textures of the TrenchBr
 Writes <prefix>_realtime.ppm (the first frame, real-time path with the denoiser) and
 <prefix>_accumulated.ppm (after accumulating with the camera still), then changes two
 materials as a material editor would and writes <prefix>_materials.ppm, then adds a sphere
-light, a spot light, ground fog and a crate instance and writes <prefix>_lights.ppm. Uses the GPU.
+light, a spot light, ground fog and a crate instance and writes <prefix>_lights.ppm, then
+renders through q2pt_render into an image of its own and through a shared image. Uses the GPU.
 Environment: Q2PT_SIZE=WxH (default 1280x720), Q2PT_SET="cvar=value ..." for engine settings.
 */
 
@@ -33,6 +34,7 @@ Environment: Q2PT_SIZE=WxH (default 1280x720), Q2PT_SET="cvar=value ..." for eng
 
 #include <math.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -115,6 +117,86 @@ static int write_ppm(const char* path, const uint8_t* rgba)
 	for (int i = 0; i < WIDTH * HEIGHT; i++)
 		fwrite(rgba + i * 4, 1, 3, f);
 	fclose(f);
+	return 1;
+}
+
+/* q2pt_render into an image of our own on q2pt's device, read back to rgba (a Vulkan host) */
+static int render_via_vulkan(q2pt_context_t* context, uint8_t* rgba)
+{
+	q2pt_vulkan_t vk;
+	if (q2pt_get_vulkan(context, &vk) != Q2PT_OK)
+		return 0;
+	VkDevice dev = vk.device;
+	VkImageCreateInfo ii = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+		.format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { WIDTH, HEIGHT, 1 }, .mipLevels = 1,
+		.arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+	};
+	VkImage image;
+	if (vkCreateImage(dev, &ii, NULL, &image) != VK_SUCCESS)
+		return 0;
+	VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+		.size = (VkDeviceSize)WIDTH * HEIGHT * 4, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT };
+	VkBuffer buffer;
+	vkCreateBuffer(dev, &bi, NULL, &buffer);
+
+	VkPhysicalDeviceMemoryProperties mp;
+	vkGetPhysicalDeviceMemoryProperties(vk.physical_device, &mp);
+	VkDeviceMemory mem[2];
+	VkMemoryRequirements req[2];
+	vkGetImageMemoryRequirements(dev, image, &req[0]);
+	vkGetBufferMemoryRequirements(dev, buffer, &req[1]);
+	const VkMemoryPropertyFlags want[2] = { VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT };
+	for (int k = 0; k < 2; k++) {
+		uint32_t type = 0;
+		while (type < mp.memoryTypeCount && !((req[k].memoryTypeBits & (1u << type))
+			&& (mp.memoryTypes[type].propertyFlags & want[k]) == want[k]))
+			type++;
+		VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+			.allocationSize = req[k].size, .memoryTypeIndex = type };
+		if (type == mp.memoryTypeCount || vkAllocateMemory(dev, &ai, NULL, &mem[k]) != VK_SUCCESS)
+			return 0;
+	}
+	vkBindImageMemory(dev, image, mem[0], 0);
+	vkBindBufferMemory(dev, buffer, mem[1], 0);
+
+	q2pt_target_t target = { image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_NULL_HANDLE, VK_NULL_HANDLE };
+	if (q2pt_render(context, &target) != Q2PT_OK)
+		return 0;
+
+	VkCommandPoolCreateInfo pi = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = vk.queue_family };
+	VkCommandPool pool;
+	vkCreateCommandPool(dev, &pi, NULL, &pool);
+	VkCommandBufferAllocateInfo cai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+		.commandPool = pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
+	VkCommandBuffer cmd;
+	vkAllocateCommandBuffers(dev, &cai, &cmd);
+	VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+	vkBeginCommandBuffer(cmd, &begin);
+	VkMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+		.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT };
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+		1, &barrier, 0, NULL, 0, NULL);
+	VkBufferImageCopy region = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+		.imageExtent = { WIDTH, HEIGHT, 1 } };
+	vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+	vkEndCommandBuffer(cmd);
+	VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
+	vkQueueSubmit(vk.queue, 1, &si, VK_NULL_HANDLE);
+	vkQueueWaitIdle(vk.queue);
+
+	void* mapped;
+	vkMapMemory(dev, mem[1], 0, VK_WHOLE_SIZE, 0, &mapped);
+	memcpy(rgba, mapped, (size_t)WIDTH * HEIGHT * 4);
+	vkUnmapMemory(dev, mem[1]);
+
+	vkDestroyCommandPool(dev, pool, NULL);
+	vkDestroyBuffer(dev, buffer, NULL);
+	vkDestroyImage(dev, image, NULL);
+	vkFreeMemory(dev, mem[0], NULL);
+	vkFreeMemory(dev, mem[1], NULL);
 	return 1;
 }
 
@@ -334,10 +416,38 @@ int main(int argc, char** argv)
 	write_ppm(path, image);
 	printf("with lights and fog: mean level %.1f\n", mean_level(image));
 
+	/* getting the picture out: q2pt_render into a host image, and the shared image */
+	int target_ok = 1;
+	{
+		double via_memory = mean_level(image);
+		uint8_t* other = malloc((size_t)WIDTH * HEIGHT * 4);
+		target_ok = other && render_via_vulkan(context, other);
+		double via_vulkan = target_ok ? mean_level(other) : -1.0;
+		printf("q2pt_render into a host image: mean level %.1f (render_to_memory %.1f)\n", via_vulkan, via_memory);
+		target_ok &= fabs(via_vulkan - via_memory) < 2.0;
+		free(other);
+
+		q2pt_shared_image_t shared;
+		r = q2pt_create_shared_image(context, &shared);
+		printf("q2pt_create_shared_image -> %d: %ux%u, %llu bytes, fds %d %d %d\n", r, shared.width, shared.height,
+			(unsigned long long)shared.memory_size, shared.memory_fd, shared.ready_semaphore_fd, shared.release_semaphore_fd);
+		target_ok &= r == Q2PT_OK && shared.memory_fd >= 0 && shared.ready_semaphore_fd >= 0
+			&& shared.release_semaphore_fd >= 0 && shared.width == (uint32_t)WIDTH;
+		if (r == Q2PT_OK) {
+			r = q2pt_render_shared(context, false);
+			printf("q2pt_render_shared -> %d\n", r);
+			target_ok &= r == Q2PT_OK;
+			q2pt_destroy_shared_image(context);
+			close(shared.memory_fd);
+			close(shared.ready_semaphore_fd);
+			close(shared.release_semaphore_fd);
+		}
+	}
+
 	q2pt_destroy(context);
 	free(image);
 
-	int ok = errors == 0 && level > 2.0 && material_ok && lights_ok;
+	int ok = errors == 0 && level > 2.0 && material_ok && lights_ok && target_ok;
 	printf("q2pt_worldtest: %s (%d errors logged)\n", ok ? "OK" : "FAIL", errors);
 	return ok ? 0 : 1;
 }

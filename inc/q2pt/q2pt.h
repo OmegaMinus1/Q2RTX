@@ -19,11 +19,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 /*
 q2pt: Q2RTX's path tracer as a library.
 
-STATUS: PARTLY IMPLEMENTED, in the q2pt_lib target (library mode, no window; the game keeps
-using the q2pt target). Implemented: q2pt_create, q2pt_destroy, q2pt_resize,
-q2pt_set_materials, q2pt_set_material_attribute, q2pt_set_world, q2pt_set_camera,
-q2pt_set_instances, q2pt_set_lights, q2pt_set_fog, q2pt_set_light_data, q2pt_set_fog_data,
-q2pt_reset_accumulation and q2pt_render_to_memory. The rest is still a proposal. One context at a time.
+STATUS: IMPLEMENTED, in the q2pt_lib target (library mode, no window; the game keeps using
+the q2pt target). One context at a time.
 
 Design rules:
 - Plain C, no Quake types or globals in the interface. A host supplies geometry, materials,
@@ -42,6 +39,7 @@ Design rules:
 #define Q2PT_H
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <vulkan/vulkan.h>
@@ -62,6 +60,8 @@ typedef enum
 	Q2PT_ERROR_OUT_OF_MEMORY,
 	Q2PT_ERROR_FILE_NOT_FOUND,
 	Q2PT_ERROR_VULKAN,
+	Q2PT_ERROR_NOT_SUPPORTED,       // the device lacks what the call needs (e.g. memory export)
+	Q2PT_ERROR_SIZE_CHANGED,        // the render size changed: make the shared image again
 } q2pt_result_t;
 
 typedef enum
@@ -250,19 +250,60 @@ q2pt_result_t q2pt_set_fog_data(q2pt_context_t* context, const void* data, size_
 
 /* ---- Rendering ---- */
 
+/* Accumulation restarts by itself when the camera, world or materials change. Call this when
+   something else changes the picture, e.g. a host light moved. */
+void q2pt_reset_accumulation(q2pt_context_t* context);
+
+/* q2pt's own Vulkan objects, for a host that renders with Vulkan too: q2pt_render's target
+   image must be made on this device. The UUIDs identify the GPU and driver to OpenGL
+   (GL_EXT_memory_object: GL_DEVICE_UUID_EXT, GL_DRIVER_UUID_EXT). */
 typedef struct
 {
-	VkImage image;                    // RGBA16F or RGBA8, width x height, owned by the host
+	VkInstance instance;
+	VkPhysicalDevice physical_device;
+	VkDevice device;
+	VkQueue queue;                    // q2pt submits its work here
+	uint32_t queue_family;
+	uint8_t device_uuid[16];
+	uint8_t driver_uuid[16];
+} q2pt_vulkan_t;
+
+q2pt_result_t q2pt_get_vulkan(q2pt_context_t* context, q2pt_vulkan_t* out);
+
+typedef struct
+{
+	VkImage image;                    // RGBA8 (UNORM or SRGB), the render size, on q2pt's device
 	VkImageLayout final_layout;       // layout the image is left in
 	VkSemaphore wait_semaphore;       // optional: waited on before writing (e.g. GL done with it)
 	VkSemaphore signal_semaphore;     // optional: signalled when the image is ready
 } q2pt_target_t;
 
-/* Accumulation restarts by itself when the camera, world or materials change. Call this when
-   something else changes the picture, e.g. a host light moved. */
-void q2pt_reset_accumulation(q2pt_context_t* context);
-
+/* Renders a frame and copies it into the host's image (sRGB-encoded bytes). */
 q2pt_result_t q2pt_render(q2pt_context_t* context, const q2pt_target_t* target);
+
+/* For an OpenGL host (GL_EXT_memory_object_fd, GL_EXT_semaphore_fd): an image q2pt owns, the
+   render size, R8G8B8A8 holding sRGB-encoded bytes (import it as GL_RGBA8 and draw it to a
+   framebuffer without sRGB conversion), left in VK_IMAGE_LAYOUT_GENERAL (GL_LAYOUT_GENERAL_EXT).
+   The host imports memory_fd (glImportMemoryFdEXT, a dedicated memory object of memory_size
+   bytes) and the two semaphores; the import takes ownership of the file descriptors.
+   Each q2pt_render_shared signals `ready`: the host waits on it before drawing the image, and
+   signals `release` when done, and passes wait_for_release = true at the next frame (false at
+   the first one). One shared image at a time; making one again replaces it. After
+   q2pt_resize, q2pt_render_shared returns Q2PT_ERROR_SIZE_CHANGED until it is made again.
+   Q2PT_ERROR_NOT_SUPPORTED: the device cannot export memory and semaphores. */
+typedef struct
+{
+	int memory_fd;
+	uint64_t memory_size;
+	int dedicated;                    // 1: import as a dedicated memory object
+	int ready_semaphore_fd;
+	int release_semaphore_fd;
+	uint32_t width, height;
+} q2pt_shared_image_t;
+
+q2pt_result_t q2pt_create_shared_image(q2pt_context_t* context, q2pt_shared_image_t* out);
+q2pt_result_t q2pt_render_shared(q2pt_context_t* context, bool wait_for_release);
+void q2pt_destroy_shared_image(q2pt_context_t* context);
 
 /* Fallback for hosts without Vulkan interop: renders, then copies the result to memory
    (width * height * 4 bytes, sRGB RGBA8). Slower. */
