@@ -494,7 +494,11 @@ IF (TARGET client)
     ENDIF()
 
     IF (CONFIG_VKPT_RENDERER)
-        TARGET_SOURCES(client PRIVATE ${SRC_VKPT} ${HEADERS_VKPT})
+        # The path tracer is built as its own library, q2pt, so that hosts other than the
+        # Quake II client can link it (see inc/q2pt/q2pt.h). It is compiled with exactly the
+        # client's definitions and include directories, because it shares the client's
+        # headers and their struct layouts.
+        ADD_LIBRARY(q2pt STATIC ${SRC_VKPT} ${HEADERS_VKPT})
         TARGET_INCLUDE_DIRECTORIES(client PRIVATE ${CMAKE_SOURCE_DIR}/extern/Vulkan-Headers/include)
         LINK_DIRECTORIES(client PRIVATE ${CMAKE_SOURCE_DIR})
         TARGET_COMPILE_DEFINITIONS(client PRIVATE REF_VKPT=1 USE_REF=1)
@@ -504,6 +508,13 @@ IF (TARGET client)
         if (CONFIG_VKPT_ENABLE_IMAGE_DUMPS)
             TARGET_COMPILE_DEFINITIONS(client PRIVATE VKPT_IMAGE_DUMPS)
         ENDIF()
+        TARGET_COMPILE_DEFINITIONS(q2pt PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS>)
+        TARGET_INCLUDE_DIRECTORIES(q2pt PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
+        TARGET_COMPILE_OPTIONS(q2pt PRIVATE $<TARGET_PROPERTY:client,COMPILE_OPTIONS>)
+        add_dependencies(q2pt shaders)
+        # The client and q2pt call each other (q2pt still uses the engine's file system,
+        # console and image loaders), so the linker sees the library on both sides.
+        TARGET_LINK_LIBRARIES(client q2pt)
         IF (WIN32)
         TARGET_LINK_LIBRARIES(client vulkan-1)
         ELSE ()
