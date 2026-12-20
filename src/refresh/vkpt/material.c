@@ -1086,6 +1086,50 @@ static void material_command_help(void)
 	Com_Printf("        use 'mat print' to list the available attributes\n");
 }
 
+#ifdef Q2PT_LIBRARY
+/* Library mode: sets one attribute of a material in use, by name, as the "mat" console
+   command does for the material under the crosshair. *world_changed is set when the change
+   alters how world triangles are sorted or lit, so the host's world must be built again. */
+int MAT_LibrarySetAttribute(const char* name, const char* key, const char* value, bool* world_changed);
+
+int MAT_LibrarySetAttribute(const char* name, const char* key, const char* value, bool* world_changed)
+{
+	char mat_name[MAX_QPATH];
+	truncate_extension(name, mat_name);
+	Q_strlwr(mat_name);
+
+	pbr_material_t* mat = find_material(mat_name, Com_HashString(mat_name, RMATERIALS_HASH),
+		r_materials, MAX_PBR_MATERIALS);
+	if (!mat)
+		return Q_ERR(ENOENT);
+
+	unsigned int reload_flags = 0;
+	int ret = set_material_attribute(mat, key, value, NULL, 0, &reload_flags);
+	if (ret < 0)
+		return ret;
+
+	/* from material_command */
+	if ((reload_flags & RELOAD_EMISSIVE) != 0)
+	{
+		if(mat->image_emissive && strstr(mat->image_emissive->name, "*E"))
+		{
+			mat->image_emissive->name[0] = 0;
+			mat->image_emissive = NULL;
+		}
+		if(mat->synth_emissive && !mat->image_emissive)
+		{
+			MAT_SynthesizeEmissive(mat);
+			if (mat->image_emissive)
+				IMG_Load(mat->image_emissive, mat->image_emissive->pix_data);
+			reload_flags |= RELOAD_MAP;
+		}
+	}
+
+	*world_changed = (reload_flags & RELOAD_MAP) != 0;
+	return Q_ERR_SUCCESS;
+}
+#endif
+
 static void material_command(void)
 {
 	if (Cmd_Argc() < 2)

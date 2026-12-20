@@ -31,6 +31,9 @@ extern jmp_buf* q2pt_host_error_jump;
    directory and messages go to stdout and stderr. */
 void q2pt_host_set(const q2pt_host_t* host);
 
+/* The .mat files FS_ListFiles("materials", ".mat") returns, e.g. "materials/baseq2.mat". */
+void q2pt_host_set_material_files(const char* const* paths, uint32_t count);
+
 /* Sets up the engine's memory zone and hunks, and creates the settings the path tracer reads, with
    the client's defaults. Safe to call more than once. */
 void q2pt_host_init(void);

@@ -51,6 +51,10 @@ struct q2pt_context_s {
 	uint32_t num_materials;
 	bool world_loaded;
 
+	q2pt_mesh_t* world;           /* a copy of the last q2pt_set_world, for rebuilding */
+	uint32_t num_world_meshes;
+	bool world_dirty;             /* a material change needs the world built again */
+
 	q2pt_camera_t camera;
 	bool has_camera;
 	bool camera_moved;
@@ -95,8 +99,12 @@ q2pt_result_t q2pt_create(const q2pt_create_info_t* info, q2pt_context_t** out_c
 		return Q2PT_ERROR_INVALID_ARGUMENT;
 	}
 
+	if (info->material_file_count && !info->material_files)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
 	q2pt_host_set(&info->host);
 	q2pt_host_init();
+	q2pt_host_set_material_files(info->material_files, info->material_file_count);
 	R_RegisterFunctionsRTX();
 
 	r_config.width = (int)info->width;
@@ -127,6 +135,36 @@ static void free_materials(q2pt_context_t* context)
 	context->num_materials = 0;
 }
 
+static void free_world_copy(q2pt_context_t* context)
+{
+	for (uint32_t i = 0; i < context->num_world_meshes; i++) {
+		Z_Free((void*)context->world[i].vertices);
+		Z_Free((void*)context->world[i].indices);
+		Z_Free((void*)context->world[i].material_indices);
+	}
+	Z_Free(context->world);
+	context->world = NULL;
+	context->num_world_meshes = 0;
+}
+
+static void copy_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count)
+{
+	q2pt_mesh_t* copy = Z_Mallocz(count * sizeof(*copy));
+	for (uint32_t i = 0; i < count; i++) {
+		const q2pt_mesh_t* m = &meshes[i];
+		copy[i] = *m;
+		size_t vsize = m->vertex_count * sizeof(*m->vertices);
+		size_t isize = m->triangle_count * 3 * sizeof(*m->indices);
+		size_t msize = m->triangle_count * sizeof(*m->material_indices);
+		copy[i].vertices = memcpy(Z_Malloc(vsize ? vsize : 1), m->vertices, vsize);
+		copy[i].indices = memcpy(Z_Malloc(isize ? isize : 1), m->indices, isize);
+		copy[i].material_indices = memcpy(Z_Malloc(msize ? msize : 1), m->material_indices, msize);
+	}
+	free_world_copy(context);
+	context->world = copy;
+	context->num_world_meshes = count;
+}
+
 static bool valid_context(const q2pt_context_t* context)
 {
 	return context && context == &the_context && context_in_use;
@@ -141,6 +179,7 @@ void q2pt_destroy(q2pt_context_t* context)
 	ENGINE_CALL(ok, R_Shutdown(true); vkpt_library_release_world());
 	(void)ok;
 	free_materials(context);
+	free_world_copy(context);
 	context_in_use = false;
 }
 
@@ -177,11 +216,21 @@ q2pt_result_t q2pt_set_materials(q2pt_context_t* context, const q2pt_material_t*
 	return Q2PT_OK;
 }
 
+static q2pt_result_t load_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count);
+
 q2pt_result_t q2pt_set_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count)
 {
 	if (!valid_context(context) || !meshes || !count)
 		return Q2PT_ERROR_INVALID_ARGUMENT;
 
+	q2pt_result_t result = load_world(context, meshes, count);
+	if (result == Q2PT_OK && meshes != context->world)
+		copy_world(context, meshes, count);
+	return result;
+}
+
+static q2pt_result_t load_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count)
+{
 	bsp_t* bsp = NULL;
 	bool ok;
 	ENGINE_CALL(ok, bsp = q2pt_world_build(context->materials, context->num_materials, meshes, count));
@@ -198,6 +247,35 @@ q2pt_result_t q2pt_set_world(q2pt_context_t* context, const q2pt_mesh_t* meshes,
 		return Q2PT_ERROR_VULKAN;
 
 	context->world_loaded = true;
+	context->world_dirty = false;
+	num_accumulated_frames = 0;
+	return Q2PT_OK;
+}
+
+int MAT_LibrarySetAttribute(const char* name, const char* key, const char* value, bool* world_changed);
+
+q2pt_result_t q2pt_set_material_attribute(q2pt_context_t* context, const char* name,
+	const char* key, const char* value)
+{
+	if (!valid_context(context) || !name || !key || !value)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	char path[MAX_QPATH];
+	if (Q_concat(path, sizeof(path), "textures/", name) >= sizeof(path))
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	bool ok, world_changed = false;
+	int ret = 0;
+	ENGINE_CALL(ok, ret = MAT_LibrarySetAttribute(path, key, value, &world_changed));
+	if (!ok)
+		return Q2PT_ERROR_VULKAN;
+	if (ret == Q_ERR(ENOENT))
+		return Q2PT_ERROR_FILE_NOT_FOUND;
+	if (ret < 0)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	if (world_changed)
+		context->world_dirty = true;
 	num_accumulated_frames = 0;
 	return Q2PT_OK;
 }
@@ -240,6 +318,12 @@ static q2pt_result_t render_frame(q2pt_context_t* context)
 {
 	if (!context->has_camera)
 		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	if (context->world_dirty && context->world) {
+		q2pt_result_t result = load_world(context, context->world, context->num_world_meshes);
+		if (result != Q2PT_OK)
+			return result;
+	}
 
 	bool still = !context->camera_moved;
 	if (context->camera_moved) {

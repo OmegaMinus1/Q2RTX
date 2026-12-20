@@ -21,8 +21,8 @@ q2pt: Q2RTX's path tracer as a library.
 
 STATUS: PARTLY IMPLEMENTED, in the q2pt_lib target (library mode, no window; the game keeps
 using the q2pt target). Implemented: q2pt_create, q2pt_destroy, q2pt_resize,
-q2pt_set_materials, q2pt_set_world, q2pt_set_camera, q2pt_reset_accumulation and
-q2pt_render_to_memory. The rest is still a proposal. One context at a time.
+q2pt_set_materials, q2pt_set_material_attribute, q2pt_set_world, q2pt_set_camera,
+q2pt_reset_accumulation and q2pt_render_to_memory. The rest is still a proposal. One context at a time.
 
 Design rules:
 - Plain C, no Quake types or globals in the interface. A host supplies geometry, materials,
@@ -97,6 +97,12 @@ typedef struct
 	uint32_t queue_family_index;
 
 	uint32_t width, height;   // render size before any upscaling
+
+	/* The PBR material definition files to load, read through host.load_file, e.g.
+	   "materials/baseq2.mat". When two files define the same material, the one whose path
+	   sorts later wins (as in the game), so a mod's own file must sort after baseq2.mat. */
+	const char* const* material_files;
+	uint32_t material_file_count;
 } q2pt_create_info_t;
 
 q2pt_result_t q2pt_create(const q2pt_create_info_t* info, q2pt_context_t** out_context);
@@ -126,6 +132,15 @@ typedef struct
 	uint32_t surface_flags;   // Q2PT_SURF_*
 	int32_t light_value;      // with Q2PT_SURF_LIGHT: the brightness, as a map's surface value
 } q2pt_material_t;
+
+/* Changes one attribute of a material in use, for a live material editor: `name` as in
+   q2pt_material_t, `key` and `value` as in a .mat file ("specular_factor", "0.4";
+   "texture_normals", "textures/e1u1/floor3_1_n.tga"; "kind", "CHROME"). Takes effect at the
+   next frame; when the change alters how the world is built (kind, is_light, mask...), q2pt
+   rebuilds the world from its copy of the last q2pt_set_world. Nothing is saved: the host
+   writes .mat files itself. Q2PT_ERROR_FILE_NOT_FOUND: no material by that name is in use. */
+q2pt_result_t q2pt_set_material_attribute(q2pt_context_t* context, const char* name,
+	const char* key, const char* value);
 
 /* Replaces all materials. Mesh triangles refer to them by index. */
 q2pt_result_t q2pt_set_materials(q2pt_context_t* context, const q2pt_material_t* materials, uint32_t count);

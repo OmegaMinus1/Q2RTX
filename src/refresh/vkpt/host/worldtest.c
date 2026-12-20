@@ -22,7 +22,8 @@ q2pt_worldtest <baseq2 directory> <output prefix>
 Renders a test room through the q2pt API, with no window and no BSP file: metal walls, a floor,
 a pillar, a block and a light panel in the ceiling (the textures of the TrenchBroom test map).
 Writes <prefix>_realtime.ppm (the first frame, real-time path with the denoiser) and
-<prefix>_accumulated.ppm (after accumulating with the camera still). Uses the GPU.
+<prefix>_accumulated.ppm (after accumulating with the camera still), then changes two
+materials as a material editor would and writes <prefix>_materials.ppm. Uses the GPU.
 Environment: Q2PT_SIZE=WxH (default 1280x720), Q2PT_SET="cvar=value ..." for engine settings.
 */
 
@@ -178,10 +179,13 @@ int main(int argc, char** argv)
 		[MAT_LIGHT] = { "e1u1/baselt_2", Q2PT_SURF_LIGHT, 800 },
 	};
 
+	static const char* const material_files[] = { "materials/baseq2.mat" };
 	q2pt_create_info_t info = {
 		.host = { NULL, host_log, host_load_file, host_free_file },
 		.width = WIDTH,
 		.height = HEIGHT,
+		.material_files = material_files,
+		.material_file_count = 1,
 	};
 	q2pt_context_t* context;
 	q2pt_result_t r = q2pt_create(&info, &context);
@@ -233,10 +237,29 @@ int main(int argc, char** argv)
 	double level = mean_level(image);
 	printf("frame %d (accumulated): mean level %.1f\n", frames, level);
 
+	/* the material editor's live changes */
+	int material_ok = 1;
+	r = q2pt_set_material_attribute(context, "e1u1/floor3_1", "specular_factor", "3");
+	printf("set floor specular_factor 3 -> %d\n", r);
+	material_ok &= r == Q2PT_OK;
+	r = q2pt_set_material_attribute(context, "e1u1/metal3_1", "kind", "CHROME");
+	printf("set trim kind CHROME (rebuilds the world) -> %d\n", r);
+	material_ok &= r == Q2PT_OK;
+	r = q2pt_set_material_attribute(context, "no/such_texture", "kind", "CHROME");
+	printf("unknown material -> %d (expected %d)\n", r, Q2PT_ERROR_FILE_NOT_FOUND);
+	material_ok &= r == Q2PT_ERROR_FILE_NOT_FOUND;
+	for (int i = 0; i < frames; i++) {
+		r = q2pt_render_to_memory(context, image, WIDTH * HEIGHT * 4);
+		if (r != Q2PT_OK) { printf("q2pt_render_to_memory -> %d after material changes\n", r); return 1; }
+	}
+	snprintf(path, sizeof(path), "%s_materials.ppm", argv[2]);
+	write_ppm(path, image);
+	printf("after material changes: mean level %.1f\n", mean_level(image));
+
 	q2pt_destroy(context);
 	free(image);
 
-	int ok = errors == 0 && level > 2.0;
+	int ok = errors == 0 && level > 2.0 && material_ok;
 	printf("q2pt_worldtest: %s (%d errors logged)\n", ok ? "OK" : "FAIL", errors);
 	return ok ? 0 : 1;
 }

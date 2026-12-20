@@ -410,12 +410,44 @@ int FS_LastModified(char const* file, uint64_t* last_modified)
 	return Q_ERR(ENOSYS);
 }
 
+static char** material_files;
+static uint32_t num_material_files;
+
+void q2pt_host_set_material_files(const char* const* paths, uint32_t count)
+{
+	for (uint32_t i = 0; i < num_material_files; i++)
+		Z_Free(material_files[i]);
+	Z_Free(material_files);
+	material_files = NULL;
+	num_material_files = 0;
+	if (!count)
+		return;
+	material_files = Z_Mallocz(count * sizeof(*material_files));
+	for (uint32_t i = 0; i < count; i++)
+		material_files[num_material_files++] = Z_CopyString(paths[i]);
+}
+
+/* Only the material loader lists files: it gets the host's .mat files, with names relative
+   to "materials/" as the engine's FS_ListFiles returns them. */
 void** FS_ListFiles(const char* path, const char* filter, unsigned flags, int* count_p)
 {
-	(void)path; (void)filter; (void)flags;
+	(void)flags;
 	if (count_p)
 		*count_p = 0;
-	return NULL;
+	if (!path || !filter || strcmp(path, "materials") || strcmp(filter, ".mat") || !num_material_files)
+		return NULL;
+
+	void** list = Z_Mallocz((num_material_files + 1) * sizeof(*list));
+	int n = 0;
+	for (uint32_t i = 0; i < num_material_files; i++) {
+		const char* name = material_files[i];
+		if (!Q_strncasecmp(name, "materials/", 10))
+			name += 10;
+		list[n++] = Z_CopyString(name);
+	}
+	if (count_p)
+		*count_p = n;
+	return list;
 }
 
 /* nothing is written in library mode (screenshots, profiler dumps) */
