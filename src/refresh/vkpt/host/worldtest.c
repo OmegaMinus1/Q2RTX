@@ -384,10 +384,10 @@ int main(int argc, char** argv)
 		  .color = { 300, 500, 1600 }, .spot_direction = { -144, 208, -100 },
 		  .spot_cos_total_width = 0.94f, .spot_cos_falloff_start = 0.97f },  /* blue, at the pillar */
 		/* N&C RT Light: a green windowed spot straight down and a dim red directional */
-		{ .kind = Q2PT_LIGHT_WINDOWED_SPOT, .origin = { 128, 128, 200 }, .radius = 1,
+		{ .kind = Q2PT_LIGHT_WINDOWED_SPOT, .origin = { -60, -40, 180 }, .radius = 1,
 		  .color = { 0, 8000, 0 }, .spot_direction = { 0, 0, -1 },
 		  .max_distance = 400, .umbra_angle = 30, .penumbra_angle = 27 },
-		{ .kind = Q2PT_LIGHT_DIRECTIONAL, .origin = { 0, 0, 300 }, .radius = 1,
+		{ .kind = Q2PT_LIGHT_DIRECTIONAL, .origin = { -150, 0, 180 }, .radius = 1,
 		  .color = { 0.4f, 0.05f, 0.05f }, .spot_direction = { 0.3f, 0.2f, -1 } },
 	};
 	r = q2pt_set_lights(context, lights, 4);
@@ -455,6 +455,35 @@ int main(int argc, char** argv)
 	snprintf(path, sizeof(path), "%s_lights.ppm", argv[2]);
 	write_ppm(path, image);
 	printf("with lights and fog: mean level %.1f\n", mean_level(image));
+
+	/* the N&C RT Light forms one at a time, no fog, against no lights at all */
+	{
+		struct { const char* name; const q2pt_light_t* light; } alone[] = {
+			{ "nolights", NULL }, { "nacspot", &lights[2] }, { "nacdir", &lights[3] },
+		};
+		double base = 0;
+		lights_ok &= q2pt_set_fog(context, NULL, 0) == Q2PT_OK;
+		for (int a = 0; a < 3; a++) {
+			lights_ok &= q2pt_set_lights(context, alone[a].light, alone[a].light ? 1 : 0) == Q2PT_OK;
+			for (int i = 0; i < frames; i++)
+				lights_ok &= q2pt_render_to_memory(context, image, WIDTH * HEIGHT * 4) == Q2PT_OK;
+			snprintf(path, sizeof(path), "%s_%s.ppm", argv[2], alone[a].name);
+			write_ppm(path, image);
+			double level = mean_level(image);
+			printf("%s: mean level %.1f\n", alone[a].name, level);
+			if (a == 0)
+				base = level;
+			else if (!(level > base + 0.5)) {
+				printf("%s adds no light\n", alone[a].name);
+				lights_ok = 0;
+			}
+		}
+		lights_ok &= q2pt_set_lights(context, lights, 4) == Q2PT_OK;
+		lights_ok &= q2pt_set_fog(context, &fog, 1) == Q2PT_OK;
+		/* the next stage compares against the full scene */
+		for (int i = 0; i < frames; i++)
+			lights_ok &= q2pt_render_to_memory(context, image, WIDTH * HEIGHT * 4) == Q2PT_OK;
+	}
 
 	/* getting the picture out: q2pt_render into a host image, and the shared image */
 	int target_ok = 1;
