@@ -54,6 +54,15 @@ void SP_func_object(edict_t *self);
 void SP_func_explosive(edict_t *self);
 void SP_func_timer(edict_t *self);
 void SP_func_areaportal(edict_t *ent);
+
+/*QUAKED fog_volume (.5 .6 .75) ?
+Q2RTX fog volume. The renderer reads it straight from the map; the game has nothing to do
+with it, so the entity is removed when spawned.
+*/
+static void SP_fog_volume(edict_t *ent)
+{
+    G_FreeEdict(ent);
+}
 void SP_func_clock(edict_t *ent);
 void SP_func_killbox(edict_t *ent);
 
@@ -169,6 +178,7 @@ static const spawn_func_t spawn_funcs[] = {
     { "func_water", SP_func_water },
     { "func_conveyor", SP_func_conveyor },
     { "func_areaportal", SP_func_areaportal },
+    { "fog_volume", SP_fog_volume },
     { "func_clock", SP_func_clock },
     { "func_wall", SP_func_wall },
     { "func_object", SP_func_object },

@@ -4334,6 +4334,7 @@ R_BeginRegistration_RTX(const char *name)
 		Com_Error(ERR_DROP, "BSP not vis'd; this is required for Q2RTX.");
 	}
 	bsp_world_model = bsp;
+	vkpt_fog_load_from_bsp(bsp);
 	bsp_mesh_register_textures(bsp);
 	bsp_mesh_create_from_bsp(&vkpt_refdef.bsp_mesh_world, bsp, name);
 	vkpt_light_buffers_create(&vkpt_refdef.bsp_mesh_world);

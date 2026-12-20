@@ -32,10 +32,12 @@ typedef struct
 } fog_volume_t;
 
 struct ShaderFogVolume;
+struct bsp_s;
 
 void vkpt_fog_init(void);
 void vkpt_fog_shutdown(void);
 void vkpt_fog_reset(void);
+void vkpt_fog_load_from_bsp(const struct bsp_s* bsp);
 void vkpt_fog_upload(ShaderFogVolume* dst);
 
 #endif // __FOG_H_

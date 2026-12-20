@@ -217,6 +217,128 @@ void vkpt_fog_reset(void)
 	memset(fog_volumes, 0, sizeof(fog_volumes));
 }
 
+/*
+Map-defined fog volumes: every "fog_volume" brush entity in the BSP fills the bounding box
+of its brush model. Keys (all optional):
+    "color"           "r g b"  fog colour, 0..1 per channel (default 0.5 0.5 0.5)
+    "half_extinction" "256"    distance in units over which the fog halves the light
+    "softface"        "0".."6" face where the fog fades to nothing:
+                               0 none, 1 -X, 2 +X, 3 -Y, 4 +Y, 5 -Z, 6 +Z
+They take the free slots in entity order; a map config's "fog -v <index>" commands run
+afterwards and can change or replace them.
+*/
+static void fog_volume_from_entity(const bsp_t* bsp, const char* model, const char* color,
+	const char* half_extinction, const char* softface)
+{
+	if (model[0] != '*')
+	{
+		Com_WPrintf("fog_volume without a brush model, ignored\n");
+		return;
+	}
+
+	int index = atoi(model + 1);
+	if (index <= 0 || index >= bsp->nummodels)
+	{
+		Com_WPrintf("fog_volume with an invalid model %s, ignored\n", model);
+		return;
+	}
+
+	fog_volume_t* volume = NULL;
+	for (int i = 0; i < MAX_FOG_VOLUMES; i++)
+	{
+		if (fog_volumes[i].half_extinction_distance <= 0.f)
+		{
+			volume = fog_volumes + i;
+			break;
+		}
+	}
+	if (!volume)
+	{
+		Com_WPrintf("more than %d fog volumes in the map, the rest are ignored\n", MAX_FOG_VOLUMES);
+		return;
+	}
+
+	const mmodel_t* mmodel = bsp->models + index;
+	VectorCopy(mmodel->mins, volume->point_a);
+	VectorCopy(mmodel->maxs, volume->point_b);
+
+	VectorSet(volume->color, 0.5f, 0.5f, 0.5f);
+	if (color[0])
+	{
+		vec3_t c;
+		if (sscanf(color, "%f %f %f", &c[0], &c[1], &c[2]) == 3)
+			VectorCopy(c, volume->color);
+		else
+			Com_WPrintf("fog_volume %s: invalid color '%s'\n", model, color);
+	}
+
+	volume->half_extinction_distance = half_extinction[0] ? (float)atof(half_extinction) : 256.f;
+	if (volume->half_extinction_distance <= 0.f)
+	{
+		Com_WPrintf("fog_volume %s: half_extinction must be positive, using 256\n", model);
+		volume->half_extinction_distance = 256.f;
+	}
+
+	volume->softface = softface[0] ? atoi(softface) : 0;
+	if (volume->softface < 0 || volume->softface > 6)
+	{
+		Com_WPrintf("fog_volume %s: softface must be 0..6, using 0\n", model);
+		volume->softface = 0;
+	}
+}
+
+void vkpt_fog_load_from_bsp(const bsp_t* bsp)
+{
+	if (!bsp || !bsp->entitystring)
+		return;
+
+	const char* data = bsp->entitystring;
+	char classname[MAX_QPATH], model[MAX_QPATH], color[MAX_QPATH], half_extinction[MAX_QPATH], softface[MAX_QPATH];
+	char key[MAX_QPATH];
+
+	while (1)
+	{
+		const char* token = COM_Parse(&data);
+		if (!data)
+			break;
+		if (token[0] != '{')
+		{
+			Com_WPrintf("%s: malformed entity string\n", __func__);
+			return;
+		}
+
+		classname[0] = model[0] = color[0] = half_extinction[0] = softface[0] = 0;
+		while (1)
+		{
+			token = COM_Parse(&data);
+			if (!data)
+			{
+				Com_WPrintf("%s: unexpected end of entity string\n", __func__);
+				return;
+			}
+			if (token[0] == '}')
+				break;
+			Q_strlcpy(key, token, sizeof(key));
+
+			token = COM_Parse(&data);
+			if (!data)
+			{
+				Com_WPrintf("%s: unexpected end of entity string\n", __func__);
+				return;
+			}
+
+			if (!Q_stricmp(key, "classname")) Q_strlcpy(classname, token, sizeof(classname));
+			else if (!Q_stricmp(key, "model")) Q_strlcpy(model, token, sizeof(model));
+			else if (!Q_stricmp(key, "color")) Q_strlcpy(color, token, sizeof(color));
+			else if (!Q_stricmp(key, "half_extinction")) Q_strlcpy(half_extinction, token, sizeof(half_extinction));
+			else if (!Q_stricmp(key, "softface")) Q_strlcpy(softface, token, sizeof(softface));
+		}
+
+		if (!Q_stricmp(classname, "fog_volume"))
+			fog_volume_from_entity(bsp, model, color, half_extinction, softface);
+	}
+}
+
 void vkpt_fog_upload(ShaderFogVolume* dst)
 {
 	memset(dst, 0, sizeof(ShaderFogVolume) * MAX_FOG_VOLUMES);
