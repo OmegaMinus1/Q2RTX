@@ -69,8 +69,10 @@ static time_t latched_local_time;
 
 static int current_preset = 0;
 
+#ifndef Q2PT_LIBRARY
 static bool sdl_initialized = false;
 static SDL_GameController* game_controller = 0;
+#endif
 
 void vkpt_physical_sky_latch_local_time()
 {
