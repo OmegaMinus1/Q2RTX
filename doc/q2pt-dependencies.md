@@ -14,6 +14,30 @@ timedemos.
 Most calls come from `main.c` (102), then `material.c` (31), `models.c` (21),
 `freecam.c` (19), `textures.c` (18) and `bsp_mesh.c` (18).
 
+## Library mode (2026-12-20)
+
+`q2pt` now links without the client. In library mode the `q2pt_host` library sits under it:
+
+- **Compiled in unchanged** (`Q2PT_ENGINE_SOURCES`): `shared/shared.c`, `common/math.c`,
+  `common/error.c`, `common/utils.c`, `common/bsp.c`, `common/zone.c`, `common/mdfour.c`,
+  `unix/hunk.c`, `refresh/images.c`, `refresh/models.c`, `refresh/model_iqm.c`,
+  `refresh/stb/stb.c`, `refresh/debug.c`, `refresh/debug_text.c`.
+- **Replaced** by `src/refresh/vkpt/host/host.c`, built on `q2pt_host_t`:
+  - console output: goes to `log`;
+  - `Com_Error`: logs, then aborts;
+  - commands: none are registered;
+  - cvars: a small store using the real `cvar_t`;
+  - files: read-only, loaded whole through `load_file`; writes fail;
+  - client, input, screen and server state: zeroed globals with the client's default settings.
+
+`q2pt_linktest` links all of q2pt (whole archive) against `q2pt_host` alone, then registers
+the path tracer's functions. The game binary is byte-identical with and without this.
+
+Still tied to the game in library mode, for the API work to remove:
+- SDL: the window and surface come from `get_sdl_window`, which returns NULL here.
+- The world still comes from `BSP_Load`.
+- `Com_Error` aborts instead of returning an error.
+
 ## How each group is cut
 
 | Group | Symbols | Cut |

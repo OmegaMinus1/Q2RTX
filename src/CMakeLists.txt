@@ -286,6 +286,24 @@ SET(SRC_VKPT
 	refresh/vkpt/conversion.c
 )
 
+# Engine sources that q2pt's library mode compiles in unchanged (see q2pt_host).
+SET(Q2PT_ENGINE_SOURCES
+	shared/shared.c
+	common/math.c
+	common/error.c
+	common/utils.c
+	common/bsp.c
+	common/zone.c
+	common/mdfour.c
+	unix/hunk.c
+	refresh/images.c
+	refresh/models.c
+	refresh/model_iqm.c
+	refresh/stb/stb.c
+	refresh/debug.c
+	refresh/debug_text.c
+)
+
 SET(HEADERS_VKPT
 	refresh/vkpt/vkpt.h
 	refresh/vkpt/vk_util.h
@@ -515,6 +533,36 @@ IF (TARGET client)
         # The client and q2pt call each other (q2pt still uses the engine's file system,
         # console and image loaders), so the linker sees the library on both sides.
         TARGET_LINK_LIBRARIES(client q2pt)
+
+        # Library mode: what q2pt needs from the engine when the host is not the Quake II
+        # client. The engine sources that stand alone are compiled in unchanged; console,
+        # file system and client state come from refresh/vkpt/host/host.c, built on
+        # q2pt_host_t. The game never links this.
+        ADD_LIBRARY(q2pt_host STATIC
+            refresh/vkpt/host/host.c
+            refresh/vkpt/host/q2pt_host.h
+            ${Q2PT_ENGINE_SOURCES})
+        TARGET_COMPILE_DEFINITIONS(q2pt_host PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS>)
+        TARGET_INCLUDE_DIRECTORIES(q2pt_host PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
+        TARGET_COMPILE_OPTIONS(q2pt_host PRIVATE $<TARGET_PROPERTY:client,COMPILE_OPTIONS>)
+
+        # Links all of q2pt against q2pt_host alone, to prove the library needs no client code.
+        ADD_EXECUTABLE(q2pt_linktest refresh/vkpt/host/linktest.c)
+        TARGET_COMPILE_DEFINITIONS(q2pt_linktest PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS>)
+        TARGET_INCLUDE_DIRECTORIES(q2pt_linktest PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
+        TARGET_LINK_LIBRARIES(q2pt_linktest "$<LINK_LIBRARY:WHOLE_ARCHIVE,q2pt>" q2pt_host)
+        IF (WIN32)
+            TARGET_LINK_LIBRARIES(q2pt_linktest vulkan-1)
+        ELSE ()
+            TARGET_LINK_LIBRARIES(q2pt_linktest vulkan m)
+        ENDIF()
+        TARGET_LINK_LIBRARIES(q2pt_linktest stb tinyobjloader z)
+        if (USE_SYSTEM_SDL2)
+            TARGET_LINK_LIBRARIES(q2pt_linktest SDL2)
+        else()
+            TARGET_LINK_LIBRARIES(q2pt_linktest SDL2-static)
+        endif()
+        SET_TARGET_PROPERTIES(q2pt_linktest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
         IF (WIN32)
         TARGET_LINK_LIBRARIES(client vulkan-1)
         ELSE ()
