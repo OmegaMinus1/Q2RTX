@@ -417,7 +417,10 @@ compute_dynlight_spot(uint light_idx, uint spot_style, vec3 light_center, vec3 p
 	return irradiance;
 }
 
-/* N&C RT Light. The direction in spot_direction is the way the light travels. */
+/* N&C RT Light. The direction in spot_direction is the way the light travels.
+   The cone, falloff and window follow the RTXGI sample path tracer's spot light, which the
+   N&C design was built against: Frostbite's cone (RTR4 p. 115), inverse square clamped at
+   one unit, and a 4th-power window to 0 at the range. */
 
 // Smooth cone between the umbra (outer) and penumbra (inner) half-angles
 float
@@ -429,11 +432,11 @@ nac_spot_attenuation(vec3 spot_direction, vec3 light_to_surface, float umbra, fl
 	return t * t;
 }
 
-// Inverse square, finite at the emitter
+// Inverse square, full strength within one unit
 float
 nac_light_falloff(float dist)
 {
-	return 1.0 / (dist * dist + 1.0);
+	return 1.0 / square(max(dist, 1.0));
 }
 
 // Goes smoothly to 0 at max_distance
