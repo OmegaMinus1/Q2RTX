@@ -18,21 +18,50 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 /*
 The q2pt API (inc/q2pt/q2pt.h), library mode only. Implemented so far: q2pt_create,
-q2pt_destroy and q2pt_resize.
+q2pt_destroy, q2pt_resize, q2pt_set_materials, q2pt_set_world, q2pt_set_camera,
+q2pt_reset_accumulation and q2pt_render_to_memory.
 
 The path tracer keeps its state in globals, so there is one context at a time. A context
 starts the path tracer the way the client does after vid_restart: R_Init with no window.
+
+The world goes in as a one-cluster BSP built in memory (world.c). Frames go through the
+client's own calls (R_BeginFrame, R_RenderFrame, R_EndFrame). While the camera stands still,
+q2pt runs the game's photo mode (client and server "paused"), which accumulates samples;
+a camera move switches back to the real-time, denoised path for that frame.
 */
 
 #include "shared/shared.h"
 #include "common/common.h"
 #include "client/video.h"
+#include "common/cvar.h"
+#include "common/files.h"
+#include "shared/list.h"
+#include "shared/debug.h"
+#include "refresh/debug.h"
 #include "refresh/refresh.h"
+#include "refresh/images.h"
+#include "../vkpt.h"
 #include "q2pt_host.h"
+#include "q2pt_world.h"
 
 struct q2pt_context_s {
 	uint32_t width, height;
+
+	q2pt_material_t* materials;   /* names owned here */
+	uint32_t num_materials;
+	bool world_loaded;
+
+	q2pt_camera_t camera;
+	bool has_camera;
+	bool camera_moved;
+	float time;
 };
+
+/* main.c: frames accumulated in photo mode */
+extern int num_accumulated_frames;
+
+static refdef_t refdef;
+static lightstyle_t lightstyles[MAX_LIGHTSTYLES];
 
 static q2pt_context_t the_context;
 static bool context_in_use;
@@ -76,15 +105,31 @@ q2pt_result_t q2pt_create(const q2pt_create_info_t* info, q2pt_context_t** out_c
 
 	bool ok;
 	ref_type_t type = REF_TYPE_NONE;
-	ENGINE_CALL(ok, type = R_Init(true));
+	/* as the client does after R_Init (src/client/refresh.c) */
+	ENGINE_CALL(ok, type = R_Init(true); R_ClearDebugLines(); R_InitDebugText());
 	if (!ok || type != REF_TYPE_VKPT)
 		return Q2PT_ERROR_VULKAN;
 
+	memset(&the_context, 0, sizeof(the_context));
 	the_context.width = info->width;
 	the_context.height = info->height;
 	context_in_use = true;
 	*out_context = &the_context;
 	return Q2PT_OK;
+}
+
+static void free_materials(q2pt_context_t* context)
+{
+	for (uint32_t i = 0; i < context->num_materials; i++)
+		Z_Free((void*)context->materials[i].name);
+	Z_Free(context->materials);
+	context->materials = NULL;
+	context->num_materials = 0;
+}
+
+static bool valid_context(const q2pt_context_t* context)
+{
+	return context && context == &the_context && context_in_use;
 }
 
 void q2pt_destroy(q2pt_context_t* context)
@@ -93,8 +138,9 @@ void q2pt_destroy(q2pt_context_t* context)
 		return;
 
 	bool ok;
-	ENGINE_CALL(ok, R_Shutdown(true));
+	ENGINE_CALL(ok, R_Shutdown(true); vkpt_library_release_world());
 	(void)ok;
+	free_materials(context);
 	context_in_use = false;
 }
 
@@ -107,5 +153,155 @@ q2pt_result_t q2pt_resize(q2pt_context_t* context, uint32_t width, uint32_t heig
 	R_ModeChanged((int)width, (int)height, 0);
 	context->width = width;
 	context->height = height;
+	return Q2PT_OK;
+}
+
+q2pt_result_t q2pt_set_materials(q2pt_context_t* context, const q2pt_material_t* materials, uint32_t count)
+{
+	if (!valid_context(context) || (count && !materials))
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+	for (uint32_t i = 0; i < count; i++)
+		if (!materials[i].name || strlen(materials[i].name) >= MAX_QPATH)
+			return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	free_materials(context);
+	if (count) {
+		context->materials = Z_Mallocz(count * sizeof(*materials));
+		for (uint32_t i = 0; i < count; i++) {
+			context->materials[i] = materials[i];
+			context->materials[i].name = Z_CopyString(materials[i].name);
+		}
+	}
+	context->num_materials = count;
+	/* takes effect at the next q2pt_set_world */
+	return Q2PT_OK;
+}
+
+q2pt_result_t q2pt_set_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count)
+{
+	if (!valid_context(context) || !meshes || !count)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	bsp_t* bsp = NULL;
+	bool ok;
+	ENGINE_CALL(ok, bsp = q2pt_world_build(context->materials, context->num_materials, meshes, count));
+	if (!ok)
+		return Q2PT_ERROR_OUT_OF_MEMORY;
+	if (!bsp)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	ENGINE_CALL(ok,
+		bsp_mesh_register_textures(bsp);
+		q2pt_world_set_uvs(bsp, meshes, count);
+		vkpt_library_load_world(bsp));
+	if (!ok)
+		return Q2PT_ERROR_VULKAN;
+
+	context->world_loaded = true;
+	num_accumulated_frames = 0;
+	return Q2PT_OK;
+}
+
+static bool same_camera(const q2pt_camera_t* a, const q2pt_camera_t* b)
+{
+	return !memcmp(a, b, sizeof(*a));
+}
+
+q2pt_result_t q2pt_set_camera(q2pt_context_t* context, const q2pt_camera_t* camera)
+{
+	if (!valid_context(context) || !camera || camera->fov_x <= 0 || camera->fov_x > 179
+		|| camera->fov_y <= 0 || camera->fov_y > 179)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	if (!context->has_camera || !same_camera(&context->camera, camera))
+		context->camera_moved = true;
+	context->camera = *camera;
+	context->has_camera = true;
+	return Q2PT_OK;
+}
+
+void q2pt_reset_accumulation(q2pt_context_t* context)
+{
+	if (valid_context(context))
+		num_accumulated_frames = 0;
+}
+
+#define RAD2DEG_F(a) ((a) * (180.0f / (float)M_PI))
+
+/* forward, right and up to Quake's pitch, yaw and roll (the inverse of AngleVectors) */
+static void camera_angles(const q2pt_camera_t* c, vec3_t angles)
+{
+	angles[PITCH] = RAD2DEG_F(asinf(-Q_clipf(c->forward[2], -1.f, 1.f)));
+	angles[YAW] = RAD2DEG_F(atan2f(c->forward[1], c->forward[0]));
+	angles[ROLL] = RAD2DEG_F(atan2f(-c->right[2], c->up[2]));
+}
+
+static q2pt_result_t render_frame(q2pt_context_t* context)
+{
+	if (!context->has_camera)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	bool still = !context->camera_moved;
+	if (context->camera_moved) {
+		num_accumulated_frames = 0;
+		context->camera_moved = false;
+	}
+	/* the game's photo mode: accumulate while nothing moves */
+	Cvar_Set("cl_paused", still ? "2" : "0");
+	Cvar_Set("sv_paused", still ? "1" : "0");
+
+	for (int i = 0; i < MAX_LIGHTSTYLES; i++)
+		lightstyles[i].white = 1.f;
+
+	memset(&refdef, 0, sizeof(refdef));
+	refdef.width = (int)context->width;
+	refdef.height = (int)context->height;
+	refdef.fov_x = context->camera.fov_x;
+	refdef.fov_y = context->camera.fov_y;
+	VectorCopy(context->camera.origin, refdef.vieworg);
+	camera_angles(&context->camera, refdef.viewangles);
+	refdef.time = context->time;
+	refdef.rdflags = context->world_loaded ? 0 : RDF_NOWORLDMODEL;
+	refdef.lightstyles = lightstyles;
+	context->time += 1.f / 60.f;
+
+	bool ok;
+	ENGINE_CALL(ok,
+		R_BeginFrame();
+		R_RenderFrame(&refdef);
+		R_EndFrame());
+	return ok ? Q2PT_OK : Q2PT_ERROR_VULKAN;
+}
+
+q2pt_result_t q2pt_render_to_memory(q2pt_context_t* context, uint8_t* rgba8, size_t size)
+{
+	if (!valid_context(context) || !rgba8 || size < (size_t)context->width * context->height * 4)
+		return Q2PT_ERROR_INVALID_ARGUMENT;
+
+	q2pt_result_t result = render_frame(context);
+	if (result != Q2PT_OK)
+		return result;
+
+	screenshot_t shot;
+	memset(&shot, 0, sizeof(shot));
+	bool ok;
+	ENGINE_CALL(ok, IMG_ReadPixels(&shot));
+	if (!ok || !shot.pixels)
+		return Q2PT_ERROR_VULKAN;
+
+	/* RGB rows, bottom row first, to RGBA top row first */
+	uint32_t w = min((uint32_t)shot.width, context->width);
+	uint32_t h = min((uint32_t)shot.height, context->height);
+	for (uint32_t y = 0; y < h; y++) {
+		const byte* src = shot.pixels + (size_t)shot.rowbytes * (shot.height - 1 - y);
+		uint8_t* dst = rgba8 + (size_t)y * context->width * 4;
+		for (uint32_t x = 0; x < w; x++) {
+			dst[x * 4 + 0] = src[x * 3 + 0];
+			dst[x * 4 + 1] = src[x * 3 + 1];
+			dst[x * 4 + 2] = src[x * 3 + 2];
+			dst[x * 4 + 3] = 255;
+		}
+	}
+	FS_FreeTempMem(shot.pixels);
 	return Q2PT_OK;
 }

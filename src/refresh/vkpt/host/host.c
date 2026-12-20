@@ -39,6 +39,7 @@ real engine instead and never sees this file.
 #include "common/files.h"
 #include "common/prompt.h"
 #include "common/zone.h"
+#include "system/hunk.h"
 #include "client/client.h"
 #include "client/keys.h"
 #include "client/video.h"
@@ -674,6 +675,7 @@ void q2pt_host_init(void)
 	initialized = true;
 
 	Z_Init();
+	Hunk_Init();
 
 	/* the client's defaults for the settings the path tracer reads */
 	cl_paused = Cvar_Get("cl_paused", "0", 0);
@@ -682,6 +684,9 @@ void q2pt_host_init(void)
 	gl_use_hd_assets = Cvar_Get("gl_use_hd_assets", "0", 0);
 	/* one GPU: library mode has no multi-GPU (device group) path */
 	Cvar_Get("sli", "0", 0);
+	/* the host owns the camera: no free camera or depth of field in photo mode */
+	Cvar_Get("pt_freecam", "0", 0);
+	Cvar_Get("pt_dof", "0", 0);
 	cls.ref_type = REF_TYPE_VKPT;
 	cl_player_model = Cvar_Get("cl_player_model", va("%d", CL_PLAYER_MODEL_FIRST_PERSON), 0);
 	info_hand = Cvar_Get("hand", "0", 0);

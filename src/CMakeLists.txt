@@ -549,7 +549,9 @@ IF (TARGET client)
         # The path tracer for hosts other than the game: the same sources as q2pt, built with
         # Q2PT_LIBRARY (no window; renders into images of its own) and the q2pt API.
         ADD_LIBRARY(q2pt_lib STATIC ${SRC_VKPT} ${HEADERS_VKPT}
-            refresh/vkpt/host/q2pt.c)
+            refresh/vkpt/host/q2pt.c
+            refresh/vkpt/host/world.c
+            refresh/vkpt/host/q2pt_world.h)
         TARGET_COMPILE_DEFINITIONS(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,COMPILE_DEFINITIONS> Q2PT_LIBRARY=1)
         TARGET_INCLUDE_DIRECTORIES(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
         TARGET_COMPILE_OPTIONS(q2pt_lib PRIVATE $<TARGET_PROPERTY:client,COMPILE_OPTIONS>)
@@ -576,10 +578,17 @@ IF (TARGET client)
 
         # Starts and stops the path tracer through the q2pt API with no window (uses the GPU):
         # q2pt_createtest <baseq2 directory>
-        ADD_EXECUTABLE(q2pt_createtest refresh/vkpt/host/createtest.c)
+        ADD_EXECUTABLE(q2pt_createtest refresh/vkpt/host/createtest.c refresh/vkpt/host/hostfiles.c)
         TARGET_INCLUDE_DIRECTORIES(q2pt_createtest PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
         TARGET_LINK_LIBRARIES(q2pt_createtest q2pt_lib)
         SET_TARGET_PROPERTIES(q2pt_createtest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+        # Renders a lit test room through the q2pt API to PPM images (uses the GPU):
+        # q2pt_worldtest <baseq2 directory> <output prefix>
+        ADD_EXECUTABLE(q2pt_worldtest refresh/vkpt/host/worldtest.c refresh/vkpt/host/hostfiles.c)
+        TARGET_INCLUDE_DIRECTORIES(q2pt_worldtest PRIVATE $<TARGET_PROPERTY:client,INCLUDE_DIRECTORIES>)
+        TARGET_LINK_LIBRARIES(q2pt_worldtest q2pt_lib)
+        SET_TARGET_PROPERTIES(q2pt_worldtest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
         IF (WIN32)
         TARGET_LINK_LIBRARIES(client vulkan-1)
         ELSE ()

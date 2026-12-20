@@ -19,11 +19,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 /*
 q2pt: Q2RTX's path tracer as a library.
 
-STATUS: PROPOSED API. The q2pt CMake target already builds the path tracer as its own
-library, but it is still driven through the Quake II client (R_BeginRegistration,
-R_RenderFrame, ...) and still calls into the engine (see doc/q2pt-dependencies.md).
-Nothing below is implemented yet; this header fixes the shape of the API that the
-remaining Phase 3 work implements, so that TrenchBroom (Phase 4) can be written against it.
+STATUS: PARTLY IMPLEMENTED, in the q2pt_lib target (library mode, no window; the game keeps
+using the q2pt target). Implemented: q2pt_create, q2pt_destroy, q2pt_resize,
+q2pt_set_materials, q2pt_set_world, q2pt_set_camera, q2pt_reset_accumulation and
+q2pt_render_to_memory. The rest is still a proposal. One context at a time.
 
 Design rules:
 - Plain C, no Quake types or globals in the interface. A host supplies geometry, materials,
@@ -106,34 +105,26 @@ q2pt_result_t q2pt_resize(q2pt_context_t* context, uint32_t width, uint32_t heig
 
 /* ---- Materials ---- */
 
-typedef enum
-{
-	Q2PT_MATERIAL_REGULAR = 0,
-	Q2PT_MATERIAL_CHROME,
-	Q2PT_MATERIAL_GLASS,
-	Q2PT_MATERIAL_WATER,
-	Q2PT_MATERIAL_SLIME,
-	Q2PT_MATERIAL_LAVA,
-	Q2PT_MATERIAL_SKY,
-	Q2PT_MATERIAL_INVISIBLE,
-} q2pt_material_kind_t;
+/* Quake II surface flags (SURF_* in q_shared.h) that a material can carry. */
+#define Q2PT_SURF_LIGHT     0x1
+#define Q2PT_SURF_SLICK     0x2
+#define Q2PT_SURF_SKY       0x4
+#define Q2PT_SURF_WARP      0x8
+#define Q2PT_SURF_TRANS33   0x10
+#define Q2PT_SURF_TRANS66   0x20
+#define Q2PT_SURF_FLOWING   0x40
+#define Q2PT_SURF_NODRAW    0x80
 
+/* A material is a Quake II texture name, as a map uses it ("e1u1/floor1_1"). Q2RTX finds
+   everything else through the host's load_file, as the game does: the .wal, a .tga or .png
+   replacement, the _n (normal) and _light (emissive) images, and materials/*.mat entries
+   that set its kind (glass, water, chrome...) and emission. Images handed over directly,
+   without names, are a later addition. */
 typedef struct
 {
-	uint32_t width, height;
-	const uint8_t* rgba8;     // width * height * 4 bytes, sRGB for base colour and emissive
-} q2pt_image_t;
-
-typedef struct
-{
-	q2pt_material_kind_t kind;
-	q2pt_image_t base_color;  // required
-	q2pt_image_t normal;      // optional (rgba8 NULL): tangent-space normal, roughness in alpha
-	q2pt_image_t emissive;    // optional
-	float emissive_factor;    // 0 = not a light
-	float specular_factor;
-	float metalness_factor;
-	uint32_t flags;           // reserved, 0
+	const char* name;         // texture name, at most 31 characters, without "textures/" or extension
+	uint32_t surface_flags;   // Q2PT_SURF_*
+	int32_t light_value;      // with Q2PT_SURF_LIGHT: the brightness, as a map's surface value
 } q2pt_material_t;
 
 /* Replaces all materials. Mesh triangles refer to them by index. */
@@ -141,6 +132,9 @@ q2pt_result_t q2pt_set_materials(q2pt_context_t* context, const q2pt_material_t*
 
 /* ---- Geometry ---- */
 
+/* Triangles are counter-clockwise seen from the front. UVs are in texture repeats, with v
+   going down the image as in Quake II. Normals are not used yet: Q2RTX shades the world with
+   flat triangle normals, plus the material's normal map. */
 typedef struct
 {
 	float position[3];
@@ -155,10 +149,11 @@ typedef struct
 	const uint32_t* indices;          // 3 per triangle
 	const uint32_t* material_indices; // 1 per triangle
 	uint32_t triangle_count;
-	float transform[12];              // row-major 3x4, object to world
+	float transform[12];              // row-major 3x4, object to world; all zero means identity
 } q2pt_mesh_t;
 
-/* Replaces the static world. Emissive triangles of the world become the static lights. */
+/* Replaces the static world. Emissive triangles of the world become the static lights.
+   All world triangles share one light list (no PVS clusters), which suits editor-sized maps. */
 q2pt_result_t q2pt_set_world(q2pt_context_t* context, const q2pt_mesh_t* meshes, uint32_t count);
 
 /* Replaces the moving meshes for the next frame. Cheaper than q2pt_set_world: only the top

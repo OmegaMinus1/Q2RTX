@@ -4507,6 +4507,67 @@ R_BeginRegistration_RTX(const char *name)
 	drs_last_frame_world = false;
 }
 
+#ifdef Q2PT_LIBRARY
+/* Library mode: loads a world that the host built in memory (src/refresh/vkpt/host/world.c)
+   in place of a .bsp file. The same as R_BeginRegistration_RTX from here on, without the
+   map's config files and with fog set through the q2pt API instead of the entity string. */
+void R_EndRegistration_RTX(void);
+void vkpt_library_load_world(bsp_t *bsp);
+void vkpt_library_release_world(void);
+
+void
+vkpt_library_load_world(bsp_t *bsp)
+{
+	registration_sequence++;
+	vkDeviceWaitIdle(qvk.device);
+
+	if(vkpt_refdef.bsp_mesh_world_loaded) {
+		vkpt_vertex_buffer_cleanup_bsp_mesh(&vkpt_refdef.bsp_mesh_world);
+		bsp_mesh_destroy(&vkpt_refdef.bsp_mesh_world);
+		vkpt_refdef.bsp_mesh_world_loaded = 0;
+	}
+
+	if(bsp_world_model) {
+		BSP_Free(bsp_world_model);
+		bsp_world_model = NULL;
+	}
+
+	bsp_world_model = bsp;
+	bsp_mesh_register_textures(bsp);
+	bsp_mesh_create_from_bsp(&vkpt_refdef.bsp_mesh_world, bsp, bsp->name);
+	vkpt_light_buffers_create(&vkpt_refdef.bsp_mesh_world);
+	_VK(vkpt_vertex_buffer_upload_bsp_mesh(&vkpt_refdef.bsp_mesh_world));
+	vkpt_refdef.bsp_mesh_world_loaded = 1;
+	world_anim_frame = 0;
+
+	vkpt_physical_sky_beginRegistration();
+	UpdatePhysicalSkyCVars();
+
+	vkpt_physical_sky_latch_local_time();
+	vkpt_bloom_reset();
+	vkpt_tone_mapping_request_reset();
+	vkpt_light_buffer_reset_counts();
+
+	memset(cluster_debug_mask, 0, sizeof(cluster_debug_mask));
+	cluster_debug_index = -1;
+
+	drs_last_frame_world = false;
+
+	R_EndRegistration_RTX();
+}
+
+/* After R_Shutdown_RTX, which already destroyed the world's mesh. */
+void
+vkpt_library_release_world(void)
+{
+	vkpt_refdef.bsp_mesh_world_loaded = 0;
+	if(bsp_world_model) {
+		BSP_Free(bsp_world_model);
+		bsp_world_model = NULL;
+	}
+}
+#endif
+
 void
 R_EndRegistration_RTX(void)
 {

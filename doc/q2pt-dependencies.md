@@ -38,6 +38,20 @@ Still tied to the game in library mode, for the API work to remove:
 - The world still comes from `BSP_Load`.
 - `Com_Error` aborts instead of returning an error.
 
+## The world without a BSP (2026-12-20)
+
+`q2pt_set_world` builds the smallest `bsp_t` that Q2RTX's world code accepts, in memory
+(`src/refresh/vkpt/host/world.c`): one leaf that is also the whole tree, one cluster that
+sees itself, one face per triangle with its own texinfo, model 0 only, no lightmaps. The
+game's own code then builds textures, light polygons, tangents and acceleration structures.
+`vkpt_library_load_world` in `main.c` (library mode only) is `R_BeginRegistration_RTX`
+without the file loading and map config files.
+
+Found while testing, in the engine rather than the library: at 640x360 the god rays pass
+(`gr_enable`) draws bright, blocky patches in a closed room with the default physical sky.
+They follow neither the sun's direction nor the geometry, and are gone at 1280x720 or with
+`gr_enable 0`. Not yet checked in the game itself at that size.
+
 ## How each group is cut
 
 | Group | Symbols | Cut |
